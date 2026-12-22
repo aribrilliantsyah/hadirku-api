@@ -4,7 +4,7 @@
 
 # Hadirku API
 
-Hadirku API adalah layanan backend Hadirku. Layanan ini mencatat jam masuk dan pulang karyawan, menjalankan pengajuan izin dan lembur dengan persetujuan berjenjang, lalu mengekspor rekap ke Excel. Jam presensi berasal dari PostgreSQL dan tanggal kerja mengikuti zona Asia/Jakarta.
+Hadirku API adalah layanan backend Hadirku. Layanan ini mencatat jam masuk dan pulang karyawan, mengelola pengajuan izin dan lembur dengan persetujuan bertahap, lalu mengekspor rekap ke Excel. Jam presensi berasal dari PostgreSQL dan tanggal kerja mengikuti zona Asia/Jakarta.
 
 Dua klien memakai API ini:
 
@@ -16,9 +16,9 @@ Dua klien memakai API ini:
 ## Fitur
 
 - Check-in dan check-out WFO dengan radius kantor, serta WFH sesuai izin akun.
-- Hierarki atasan langsung. Izin diajukan karyawan sendiri, lembur diajukan atasan langsungnya.
-- Persetujuan naik ke setiap atasan, lalu ke HRD puncak. Saldo cuti tahunan dihitung dari izin yang disetujui.
-- Dashboard kehadiran, unggahan privat, dan laporan per periode dalam format XLSX.
+- Setiap karyawan bisa punya atasan langsung. Izin diajukan karyawan sendiri, lembur diajukan atasan langsungnya.
+- Pengajuan disetujui bertahap oleh setiap atasan, lalu HRD. Jatah cuti tahunan berkurang dari cuti yang disetujui.
+- Dashboard kehadiran, unggahan file privat, dan laporan per periode dalam format Excel (XLSX).
 
 ## Alur persetujuan
 
@@ -32,7 +32,7 @@ demo04 (HRD, puncak)
       └─ demo10
 ```
 
-Lembur `demo07` diajukan `demo06`, disetujui `demo05`, lalu `demo04`. Cuti `demo07` diajukan sendiri lalu melewati `demo06`, `demo05`, dan `demo04`. Penolakan di langkah mana pun menutup pengajuan. Rincian aturan ada di [internal/attendance/README.md](internal/attendance/README.md).
+Lembur `demo07` diajukan `demo06`, disetujui `demo05`, lalu `demo04`. Cuti `demo07` diajukan sendiri lalu melewati `demo06`, `demo05`, dan `demo04`. Jika ditolak di tahap mana pun, pengajuan selesai. Rincian aturan ada di [internal/attendance/README.md](internal/attendance/README.md).
 
 ## Stack
 

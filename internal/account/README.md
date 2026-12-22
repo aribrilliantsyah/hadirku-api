@@ -17,7 +17,7 @@ Semua rute memakai awalan /api/v2. Kirim JSON dan gunakan Authorization Bearer p
 | POST /users | Admin mengirim username, password, name, email, role, can_wfh, device_required dan supervisor_id (opsional). |
 | PUT /users/{id} | Admin mengirim name, email, role, can_wfh, device_required, supervisor_id dan active. Pakai active=false untuk menonaktifkan. |
 | PUT /users/{id}/password | Admin mengatur new_password. |
-| DELETE /users/{id}/device | Admin melepaskan perangkat dan mengakhiri sesi. |
+| DELETE /users/{id}/device | Admin mereset perangkat terdaftar dan mengakhiri sesi. |
 
 Pemulihan email memerlukan SMTP_ADDRESS (host:port untuk STARTTLS), SMTP_FROM, dan bila perlu SMTP_USERNAME serta SMTP_PASSWORD. Peran yang tersedia adalah admin, hrd, karyawan. Sandi baru minimal 12 karakter dan maksimal 72 byte.
 
@@ -25,4 +25,4 @@ Profil pada GET /me, GET /users/{id}, dan daftar pengguna memuat `user_code`, `p
 
 ## Atasan langsung
 
-Setiap pengguna boleh punya satu atasan langsung (`supervisor_id`), dan atasan itu boleh punya atasan lagi. Peran tidak membatasi hierarki: karyawan, HRD, dan admin dapat berada di tingkat mana pun. Atasan harus akun aktif, bukan diri sendiri, dan tidak boleh membentuk lingkaran; pelanggaran mengembalikan `422 invalid_supervisor`. Kosongkan atau kirim 0 untuk melepas atasan. Seed pertama memberi contoh rantai `demo04` (HRD) → `demo05` → `demo06` → `demo07`, `demo08`, serta `demo05` → `demo09` → `demo10`.
+Setiap pengguna boleh punya satu atasan langsung (`supervisor_id`), dan atasan itu boleh punya atasan lagi. Peran tidak membatasi posisi dalam struktur atasan: karyawan, HRD, dan admin dapat berada di tingkat mana pun. Atasan harus akun aktif, bukan diri sendiri, dan tidak boleh membentuk lingkaran; pelanggaran mengembalikan `422 invalid_supervisor`. Kosongkan atau kirim 0 untuk menghapus atasan. Seed pertama memberi contoh struktur `demo04` (HRD) → `demo05` → `demo06` → `demo07`, `demo08`, serta `demo05` → `demo09` → `demo10`.

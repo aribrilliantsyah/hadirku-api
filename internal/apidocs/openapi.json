@@ -1365,7 +1365,7 @@
             }
           }
         },
-        "description": "Izin (absence) selalu diajukan sendiri dan memerlukan absence_type_id. Lembur untuk karyawan yang punya atasan diajukan oleh atasan langsungnya dengan user_id; atasan atau karyawan tanpa atasan mengajukan lembur sendiri. Persetujuan berjalan berurutan naik ke setiap atasan aktif (tingkat pengaju dilewati), lalu HRD atau admin puncak. Bila puncak rantai adalah HRD atau admin, persetujuannya menjadi langkah terakhir."
+        "description": "Izin (absence) selalu diajukan sendiri dan memerlukan absence_type_id. Lembur untuk karyawan yang punya atasan diajukan oleh atasan langsungnya dengan user_id; atasan atau karyawan tanpa atasan mengajukan lembur sendiri. Pengajuan disetujui bertahap oleh setiap atasan aktif (atasan yang mengajukan tidak perlu menyetujui lagi), lalu HRD atau admin yang tidak punya atasan. Bila atasan paling atas adalah HRD atau admin, persetujuannya menjadi tahap akhir."
       }
     },
     "/api/v2/submissions/{id}/decision": {
@@ -1437,7 +1437,7 @@
             "in": "path"
           }
         ],
-        "description": "Pemohon atau pengaju dapat membatalkan pengajuan pending. approved atau rejected hanya diterima dari pemutus langkah aktif: atasan yang tercantum, atau pada tahap hrd, HRD/admin yang tidak punya atasan (boleh untuk pengajuannya sendiri). Penolakan di langkah mana pun menutup pengajuan; persetujuan di langkah terakhir menyetujuinya. Respons memuat status pengajuan setelah keputusan."
+        "description": "Karyawan atau atasan yang mengajukan dapat membatalkan pengajuan pending. approved atau rejected hanya diterima dari penyetuju tahap yang sedang berjalan: atasan yang tercantum, atau pada tahap hrd, HRD/admin yang tidak punya atasan (boleh untuk pengajuannya sendiri). Jika ditolak di tahap mana pun, pengajuan selesai; persetujuan di tahap akhir menyetujui pengajuan. Respons memuat status pengajuan setelah keputusan."
       }
     },
     "/api/v2/overtime/start": {
@@ -1519,7 +1519,7 @@
         "tags": [
           "Izin dan lembur"
         ],
-        "summary": "Lihat sisa cuti pribadi",
+        "summary": "Lihat jatah cuti pribadi",
         "operationId": "getLeaveBalance",
         "responses": {
           "200": {
@@ -1558,7 +1558,7 @@
         "tags": [
           "Izin dan lembur"
         ],
-        "summary": "Lihat saldo cuti karyawan",
+        "summary": "Lihat jatah cuti karyawan",
         "operationId": "getLeaveBalances",
         "responses": {
           "200": {
@@ -2036,9 +2036,9 @@
         "tags": [
           "Izin dan lembur"
         ],
-        "summary": "Lihat langkah persetujuan",
+        "summary": "Lihat tahap persetujuan",
         "operationId": "getSubmissionsIdApprovals",
-        "description": "Untuk pemohon, pengaju, pemutus di rantai, admin, dan HRD.",
+        "description": "Untuk karyawan, atasan yang mengajukan, para penyetuju, admin, dan HRD.",
         "parameters": [
           {
             "name": "id",
@@ -2085,9 +2085,9 @@
         "tags": [
           "Izin dan lembur"
         ],
-        "summary": "Antrean persetujuan saya",
+        "summary": "Pengajuan yang perlu saya setujui",
         "operationId": "getApprovals",
-        "description": "Pengajuan pending yang langkah aktifnya menunggu pengguna ini. HRD dan admin tanpa atasan juga melihat semua langkah hrd. Terlama lebih dulu, maksimum 500.",
+        "description": "Pengajuan pending yang tahap berjalannya menunggu pengguna ini. HRD dan admin tanpa atasan juga melihat semua tahap hrd. Terlama lebih dulu, maksimum 500.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2837,7 +2837,7 @@
           "supervisor_id": {
             "type": "integer",
             "minimum": 0,
-            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh membentuk lingkaran."
+            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh menjadi bawahan dari pengguna ini."
           }
         },
         "required": [
@@ -2897,7 +2897,7 @@
           "supervisor_id": {
             "type": "integer",
             "minimum": 0,
-            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh membentuk lingkaran."
+            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh menjadi bawahan dari pengguna ini."
           }
         },
         "required": [
@@ -2937,7 +2937,7 @@
           },
           "step": {
             "type": "integer",
-            "description": "Urutan persetujuan, mulai dari 1."
+            "description": "Urutan tahap, mulai dari 1."
           },
           "stage": {
             "type": "string",
@@ -2951,7 +2951,7 @@
               "integer",
               "null"
             ],
-            "description": "Atasan yang harus memutuskan. null pada tahap hrd: HRD atau admin puncak mana pun."
+            "description": "Atasan yang harus menyetujui. null pada tahap hrd: HRD atau admin mana pun yang tidak punya atasan."
           },
           "status": {
             "type": "string",
