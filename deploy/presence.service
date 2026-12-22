@@ -1,0 +1,22 @@
+[Unit]
+Description=Hadirku API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=presence
+WorkingDirectory=/var/lib/presence
+EnvironmentFile=/etc/presence/presence.env
+ExecStart=/usr/local/bin/presence serve
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

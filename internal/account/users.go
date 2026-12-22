@@ -1,0 +1,248 @@
+package account
+
+import (
+	"errors"
+	"github.com/jackc/pgx/v5/pgtype"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/labstack/echo/v5"
+	"golang.org/x/crypto/bcrypt"
+	db "presence/internal/account/accountdb"
+)
+
+type userFields struct {
+	UserCode       string `json:"user_code" validate:"max=64"`
+	Phone          string `json:"phone" validate:"max=64"`
+	Address        string `json:"address" validate:"max=1024"`
+	Description    string `json:"description" validate:"max=2048"`
+	StartedWorkAt  string `json:"started_work_at" validate:"omitempty,datetime=2006-01-02"`
+	ProfilePicture string `json:"profile_picture" validate:"omitempty,len=32,hexadecimal"`
+	Name           string `json:"name" validate:"required,max=200"`
+	Role           string `json:"role" validate:"required,oneof=admin hrd karyawan"`
+	Email          string `json:"email" validate:"required,email,max=254"`
+	CanWFH         bool   `json:"can_wfh"`
+	DeviceRequired bool   `json:"device_required"`
+}
+
+func nullableText(value string) pgtype.Text {
+	return pgtype.Text{String: value, Valid: value != ""}
+}
+func (s service) profileInputs(c *echo.Context, r userFields) (pgtype.Date, error) {
+	var date pgtype.Date
+	if r.StartedWorkAt != "" {
+		t, err := time.Parse(time.DateOnly, r.StartedWorkAt)
+		if err != nil {
+			return date, echo.NewHTTPError(422, "invalid_started_work_at")
+		}
+		date = pgtype.Date{Time: t, Valid: true}
+	}
+	if r.ProfilePicture != "" {
+		ok, err := s.q.IsProfileImage(c.Request().Context(), r.ProfilePicture)
+		if err != nil {
+			return date, err
+		}
+		if !ok {
+			return date, echo.NewHTTPError(422, "invalid_profile_picture")
+		}
+	}
+	return date, nil
+}
+
+func (s service) me(c *echo.Context) error { return s.show(c, c.Get("user_id").(int64)) }
+func (s service) profile(c *echo.Context) error {
+	id, err := paramID(c)
+	if err != nil {
+		return err
+	}
+	if id != c.Get("user_id") && c.Get("role") != "admin" && c.Get("role") != "hrd" {
+		return echo.NewHTTPError(403, "forbidden")
+	}
+	return s.show(c, id)
+}
+func (s service) show(c *echo.Context, id int64) error {
+	u, err := s.q.Profile(c.Request().Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return echo.NewHTTPError(404, "user_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	return c.JSON(200, u)
+}
+func (s service) list(c *echo.Context) error {
+	offset := int64(0)
+	var err error
+	if v := c.QueryParam("offset"); v != "" {
+		offset, err = strconv.ParseInt(v, 10, 32)
+		if err != nil || offset < 0 {
+			return echo.NewHTTPError(400, "invalid_offset")
+		}
+	}
+	rows, err := s.q.ListUsers(c.Request().Context(), int32(offset))
+	if err != nil {
+		return err
+	}
+	return c.JSON(200, rows)
+}
+func (s service) create(c *echo.Context) error {
+	var r struct {
+		userFields
+		Username string `json:"username" validate:"required,max=128"`
+		Password string `json:"password" validate:"required,min=12,max=72"`
+	}
+	if err := s.read(c, &r); err != nil {
+		return err
+	}
+	date, err := s.profileInputs(c, r.userFields)
+	if err != nil {
+		return err
+	}
+	hash, err := passwordHash(r.Password)
+	if err != nil {
+		return err
+	}
+	id, err := s.q.CreateUser(c.Request().Context(), db.CreateUserParams{Username: r.Username, Name: r.Name, Role: r.Role, Email: r.Email, PasswordHash: hash, CanWfh: r.CanWFH,
+		UserCode: nullableText(r.UserCode), Phone: r.Phone, Address: r.Address, Description: r.Description, StartedWorkAt: date, ProfilePicture: nullableText(r.ProfilePicture),
+		DeviceRequired: r.DeviceRequired})
+	if err != nil {
+		return writeError(err)
+	}
+	return c.JSON(201, map[string]int64{"id": id})
+}
+func passwordHash(password string) (string, error) {
+	if len(password) > 72 {
+		return "", echo.NewHTTPError(422, "password_too_long")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(hash), err
+}
+func (s service) update(c *echo.Context) error {
+	id, err := paramID(c)
+	if err != nil {
+		return err
+	}
+	var r struct {
+		userFields
+		Active *bool `json:"active" validate:"required"`
+	}
+	if err = s.read(c, &r); err != nil {
+		return err
+	}
+	date, err := s.profileInputs(c, r.userFields)
+	if err != nil {
+		return err
+	}
+	if id == c.Get("user_id") && (!*r.Active || r.Role != "admin") {
+		return echo.NewHTTPError(409, "cannot_disable_own_admin")
+	}
+	ctx := c.Request().Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q.WithTx(tx)
+	n, err := q.UpdateUser(ctx, db.UpdateUserParams{ID: id, Name: r.Name, Email: r.Email, Role: r.Role, CanWfh: r.CanWFH,
+		UserCode: nullableText(r.UserCode), Phone: r.Phone, Address: r.Address, Description: r.Description, StartedWorkAt: date, ProfilePicture: nullableText(r.ProfilePicture),
+		DeviceRequired: r.DeviceRequired, Active: *r.Active})
+	if err != nil {
+		return writeError(err)
+	}
+	if n == 0 {
+		return echo.NewHTTPError(404, "user_not_found")
+	}
+	if err = q.RevokeReset(ctx, id); err != nil {
+		return err
+	}
+	if err = q.Revoke(ctx, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	return c.NoContent(204)
+}
+func (s service) resetDevice(c *echo.Context) error {
+	id, err := paramID(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q.WithTx(tx)
+	n, err := q.ResetDevice(ctx, id)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return echo.NewHTTPError(404, "user_not_found")
+	}
+	if err = q.RevokeReset(ctx, id); err != nil {
+		return err
+	}
+	if err = q.Revoke(ctx, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	return c.NoContent(204)
+}
+func (s service) password(c *echo.Context) error {
+	var r struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password" validate:"required,min=12,max=72"`
+	}
+	if err := s.read(c, &r); err != nil {
+		return err
+	}
+	id := c.Get("user_id").(int64)
+	self := c.Param("id") == ""
+	var err error
+	if !self {
+		id, err = paramID(c)
+		if err != nil {
+			return err
+		}
+	}
+	ctx := c.Request().Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q.WithTx(tx)
+	old, err := q.LockHash(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return echo.NewHTTPError(404, "user_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if self && bcrypt.CompareHashAndPassword([]byte(old), []byte(r.Current)) != nil {
+		return echo.NewHTTPError(401, "invalid_credentials")
+	}
+	hash, err := passwordHash(r.New)
+	if err != nil {
+		return err
+	}
+	if _, err = q.ChangePassword(ctx, db.ChangePasswordParams{ID: id, PasswordHash: hash}); err != nil {
+		return err
+	}
+	if err = q.RevokeReset(ctx, id); err != nil {
+		return err
+	}
+	if err = q.Revoke(ctx, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	return c.NoContent(204)
+}

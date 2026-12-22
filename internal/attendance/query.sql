@@ -1,0 +1,72 @@
+-- name: SeedOffice :exec
+INSERT INTO office_config(id,name,latitude,longitude,radius_m,annual_leave,cutoff_day,start_time,end_time) VALUES(1,'Kantor Demo',0,0,50,12,25,'08:00','17:00') ON CONFLICT(id) DO NOTHING;
+-- name: SeedTypes :exec
+INSERT INTO absence_types(seed_key,name,cut_annual_leave) VALUES('sick','Sakit',false),('annual','Cuti Tahunan',true),('family','Acara Keluarga',false) ON CONFLICT(seed_key) DO NOTHING;
+-- name: Office :one
+SELECT * FROM office_config WHERE id=1;
+-- name: SetOffice :one
+UPDATE office_config SET name=$1,latitude=$2,longitude=$3,radius_m=$4,annual_leave=$5,cutoff_day=$6,start_time=sqlc.arg(starts)::text::time,end_time=sqlc.arg(ends)::text::time WHERE id=1 RETURNING *;
+-- name: Types :many
+SELECT * FROM absence_types WHERE active OR sqlc.arg(include_inactive)::bool ORDER BY id;
+-- name: CreateType :one
+INSERT INTO absence_types(name,cut_annual_leave) VALUES($1,$2) RETURNING *;
+-- name: UpdateType :one
+UPDATE absence_types SET name=$2,cut_annual_leave=$3,active=$4 WHERE id=$1 RETURNING *;
+-- name: LockUser :one
+SELECT can_wfh FROM users WHERE id=$1 AND active FOR UPDATE;
+-- name: CheckIn :one
+INSERT INTO attendance(user_id,work_date,mode,latitude,longitude,late_minutes,required_minutes)
+SELECT $1,(now() AT TIME ZONE 'Asia/Jakarta')::date,$2,$3,$4,
+ greatest(0,ceil(extract(epoch FROM ((now() AT TIME ZONE 'Asia/Jakarta')::time-start_time))/60))::int,
+ (extract(epoch FROM (end_time-start_time))/60)::int FROM office_config WHERE id=1
+ AND NOT EXISTS(SELECT 1 FROM submissions s WHERE s.user_id=$1 AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved')
+RETURNING *;
+-- name: Today :one
+SELECT * FROM attendance WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date;
+-- name: CheckOut :one
+UPDATE attendance SET check_out=now(),checkout_latitude=sqlc.arg(lat)::float8,checkout_longitude=sqlc.arg(lon)::float8 WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND check_out IS NULL RETURNING *;
+-- name: History :many
+SELECT * FROM attendance WHERE user_id=$1 ORDER BY work_date DESC LIMIT 366;
+-- name: Submit :one
+INSERT INTO submissions(user_id,kind,work_date,reason,attachment,absence_type_id,cut_leave)
+SELECT sqlc.arg(uid),sqlc.arg(kind),sqlc.arg(day)::text::date,sqlc.arg(reason),sqlc.arg(attachment),t.id,coalesce(t.cut_annual_leave,false)
+FROM (SELECT 1) x LEFT JOIN absence_types t ON t.id=sqlc.arg(type_id)::bigint AND t.active
+WHERE (sqlc.arg(kind)::text='overtime' OR t.id IS NOT NULL) RETURNING *;
+-- name: Requests :many
+SELECT * FROM submissions WHERE user_id=$1 OR sqlc.arg(all_users)::bool ORDER BY id DESC LIMIT 500;
+-- name: GetRequest :one
+SELECT * FROM submissions WHERE id=$1;
+-- name: Balance :one
+SELECT greatest(0, annual_leave-(SELECT count(*) FROM submissions WHERE user_id=$1 AND status='approved' AND cut_leave AND extract(year FROM work_date)=sqlc.arg(year)::int))::int AS remaining FROM office_config WHERE id=1;
+-- name: HasAttendance :one
+SELECT EXISTS(SELECT 1 FROM attendance WHERE user_id=$1 AND work_date=$2)::bool;
+-- name: Decide :one
+UPDATE submissions SET status=$2,reviewed_by=sqlc.arg(actor)::bigint,reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING *;
+-- name: StartOvertime :one
+UPDATE submissions s SET overtime_start=now() WHERE s.user_id=$1 AND s.kind='overtime' AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.status='approved' AND s.overtime_start IS NULL
+AND (EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=s.user_id AND a.work_date=s.work_date AND a.check_out IS NOT NULL)
+ OR ((extract(isodow FROM now() AT TIME ZONE 'Asia/Jakarta') IN (6,7) OR EXISTS(SELECT 1 FROM office_holidays h WHERE h.work_date=s.work_date)) AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=s.user_id AND a.work_date=s.work_date))) RETURNING s.*;
+-- name: EndOvertime :one
+UPDATE submissions SET overtime_end=now() WHERE id=$1 AND user_id=$2 AND kind='overtime' AND overtime_start IS NOT NULL AND overtime_end IS NULL RETURNING *;
+
+-- name: SetHoliday :one
+INSERT INTO office_holidays(work_date,name) VALUES(sqlc.arg(day)::text::date,sqlc.arg(name)) ON CONFLICT(work_date) DO UPDATE SET name=excluded.name RETURNING *;
+-- name: Holidays :many
+SELECT * FROM office_holidays ORDER BY work_date;
+-- name: DeleteHoliday :execrows
+DELETE FROM office_holidays WHERE work_date=sqlc.arg(day)::text::date;
+-- name: Monitor :many
+SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence
+FROM users u LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=sqlc.arg(day)::text::date
+LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=sqlc.arg(day)::text::date AND s.kind='absence' AND s.status='approved'
+LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE u.active AND u.role='karyawan' ORDER BY u.name,u.id;
+-- name: EmployeeBalances :many
+SELECT u.id AS user_id,u.name,greatest(0,o.annual_leave-count(s.id))::int AS remaining
+FROM users u CROSS JOIN office_config o LEFT JOIN submissions s ON s.user_id=u.id AND s.status='approved' AND s.cut_leave AND extract(year FROM s.work_date)=sqlc.arg(year)::int
+WHERE u.active AND u.role='karyawan' GROUP BY u.id,o.annual_leave ORDER BY u.name,u.id;
+-- name: Dashboard :one
+SELECT count(*) FILTER(WHERE kind='absence') AS absence_days,count(*) FILTER(WHERE kind='overtime') AS overtime_days
+FROM submissions WHERE user_id=$1 AND status='approved' AND extract(year FROM work_date)=sqlc.arg(year)::int;
+-- name: TodayRequests :many
+SELECT * FROM submissions WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date ORDER BY id;

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hadirku API v2</title>
+</head>
+<body>
+  <div id="app"><a href="/openapi.json">Unduh spesifikasi OpenAPI</a></div>
+  <script type="module">
+    import { createApiReference } from 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/esm.js'
+    createApiReference('#app', { url: '/openapi.json', persistAuth: false })
+  </script>
+</body>
+</html>
