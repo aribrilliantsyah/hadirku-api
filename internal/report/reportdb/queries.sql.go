@@ -11,21 +11,66 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listReports = `-- name: ListReports :many
-SELECT id,title,start_date,end_date,generated_at,generated_by FROM reports WHERE id < $1 ORDER BY id DESC LIMIT 100
+const countReports = `-- name: CountReports :one
+SELECT count(*) FROM reports r
+WHERE ($1::text IS NULL OR r.title ILIKE $1) AND ($2::int IS NULL OR extract(year FROM r.start_date)=$2 OR extract(year FROM r.end_date)=$2)
+ AND ($3::date IS NULL OR r.start_date=$3) AND ($4::date IS NULL OR r.end_date=$4)
 `
 
-type ListReportsRow struct {
-	ID          int64              `json:"id"`
-	Title       string             `json:"title"`
-	StartDate   pgtype.Date        `json:"start_date"`
-	EndDate     pgtype.Date        `json:"end_date"`
-	GeneratedAt pgtype.Timestamptz `json:"generated_at"`
-	GeneratedBy int64              `json:"generated_by"`
+type CountReportsParams struct {
+	Q         pgtype.Text `json:"q"`
+	Year      pgtype.Int4 `json:"year"`
+	StartDate pgtype.Date `json:"start_date"`
+	EndDate   pgtype.Date `json:"end_date"`
 }
 
-func (q *Queries) ListReports(ctx context.Context, id int64) ([]ListReportsRow, error) {
-	rows, err := q.db.Query(ctx, listReports, id)
+func (q *Queries) CountReports(ctx context.Context, arg CountReportsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countReports,
+		arg.Q,
+		arg.Year,
+		arg.StartDate,
+		arg.EndDate,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const listReports = `-- name: ListReports :many
+SELECT r.id,r.title,r.start_date,r.end_date,r.generated_at,r.generated_by,u.name AS generated_by_name FROM reports r JOIN users u ON u.id=r.generated_by
+WHERE ($1::text IS NULL OR r.title ILIKE $1) AND ($2::int IS NULL OR extract(year FROM r.start_date)=$2 OR extract(year FROM r.end_date)=$2)
+ AND ($3::date IS NULL OR r.start_date=$3) AND ($4::date IS NULL OR r.end_date=$4)
+ORDER BY r.id DESC LIMIT $6 OFFSET $5
+`
+
+type ListReportsParams struct {
+	Q         pgtype.Text `json:"q"`
+	Year      pgtype.Int4 `json:"year"`
+	StartDate pgtype.Date `json:"start_date"`
+	EndDate   pgtype.Date `json:"end_date"`
+	Off       int32       `json:"off"`
+	Lim       int32       `json:"lim"`
+}
+
+type ListReportsRow struct {
+	ID              int64              `json:"id"`
+	Title           string             `json:"title"`
+	StartDate       pgtype.Date        `json:"start_date"`
+	EndDate         pgtype.Date        `json:"end_date"`
+	GeneratedAt     pgtype.Timestamptz `json:"generated_at"`
+	GeneratedBy     int64              `json:"generated_by"`
+	GeneratedByName string             `json:"generated_by_name"`
+}
+
+func (q *Queries) ListReports(ctx context.Context, arg ListReportsParams) ([]ListReportsRow, error) {
+	rows, err := q.db.Query(ctx, listReports,
+		arg.Q,
+		arg.Year,
+		arg.StartDate,
+		arg.EndDate,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -40,6 +85,7 @@ func (q *Queries) ListReports(ctx context.Context, id int64) ([]ListReportsRow, 
 			&i.EndDate,
 			&i.GeneratedAt,
 			&i.GeneratedBy,
+			&i.GeneratedByName,
 		); err != nil {
 			return nil, err
 		}

@@ -7,7 +7,6 @@ import (
 )
 
 func (a api) holidayRoutes(g *echo.Group) {
-	g.GET("/holidays", a.handler(func(r request) (any, error) { return a.q.Holidays(r.ctx) }, 200, false))
 	g.PUT("/holidays/:date", a.handler(func(r request) (any, error) {
 		day := r.Param("date")
 		if _, err := time.Parse(time.DateOnly, day); err != nil {

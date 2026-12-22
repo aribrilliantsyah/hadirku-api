@@ -42,6 +42,7 @@ func Register(public, private *echo.Group, pool *pgxpool.Pool, v *validator.Vali
 		}
 	})
 	admin.GET("", s.list)
+	admin.GET("/hierarchy", s.hierarchy)
 	admin.POST("", s.create)
 	admin.PUT("/:id", s.update)
 	admin.DELETE("/:id/device", s.resetDevice)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/xuri/excelize/v2"
+	"presence/internal/listing"
 	"presence/internal/report/reportdb"
 )
 
@@ -207,19 +207,37 @@ func (s *service) create(c *echo.Context) error {
 	return c.JSON(201, map[string]int64{"id": id})
 }
 func (s *service) list(c *echo.Context) error {
-	before := int64(math.MaxInt64)
-	if cursor := c.QueryParam("before"); cursor != "" {
-		var err error
-		before, err = strconv.ParseInt(cursor, 10, 64)
-		if err != nil || before < 1 {
-			return echo.NewHTTPError(422, "invalid cursor")
-		}
-	}
-	rows, err := s.q.ListReports(c.Request().Context(), before)
+	p, err := listing.Parse(c, "newest")
 	if err != nil {
 		return err
 	}
-	return c.JSON(200, rows)
+	var year pgtype.Int4
+	if raw := c.QueryParam("year"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 9999 {
+			return echo.NewHTTPError(422, "invalid_year")
+		}
+		year = pgtype.Int4{Int32: int32(n), Valid: true}
+	}
+	// start_date and end_date match a period exactly, to find the saved report for one month.
+	start, err := listing.Date(c, "start_date")
+	if err != nil {
+		return err
+	}
+	end, err := listing.Date(c, "end_date")
+	if err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	rows, err := s.q.ListReports(ctx, reportdb.ListReportsParams{Q: p.Q, Year: year, StartDate: start, EndDate: end, Off: p.Offset, Lim: p.Limit})
+	if err != nil {
+		return err
+	}
+	total, err := s.q.CountReports(ctx, reportdb.CountReportsParams{Q: p.Q, Year: year, StartDate: start, EndDate: end})
+	if err != nil {
+		return err
+	}
+	return c.JSON(200, listing.Page[reportdb.ListReportsRow]{Items: rows, Total: total})
 }
 func (s *service) load(c *echo.Context) (reportdb.Report, error) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)

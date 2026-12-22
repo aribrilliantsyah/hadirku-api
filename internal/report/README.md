@@ -8,7 +8,7 @@ Seluruh rute di bawah memakai prefix `/api/v2` dan autentikasi Bearer.
 | GET | /uploads/:id | Unduh lampiran sebagai pemilik berkas, pengguna yang memakai berkas tersebut sebagai foto profil, HRD atau admin. Berkas tersimpan di UPLOAD_DIR. |
 | GET | /recap | Rekap pribadi. HRD/admin dapat memasukkan `user_id` karyawan. |
 | POST | /reports | HRD/admin. JSON berisi `title` dan periode. Menyimpan ringkasan dan rincian seluruh karyawan sebagai snapshot. |
-| GET | /reports | HRD/admin. Maksimal 100 hasil terbaru per halaman. Parameter `before` menerima ID terakhir halaman sebelumnya. |
+| GET | /reports | HRD/admin. Laporan terbaru lebih dulu, berhalaman dengan `limit` dan `offset`. `q` mencari judul, `year` menyaring tahun periode, `start_date` dan `end_date` mencari periode yang sama persis. |
 | GET | /reports/:id | HRD/admin. Metadata dan snapshot laporan. |
 | GET | /reports/:id/export | HRD/admin. Workbook Excel berisi lembar Summary dan Details. |
 

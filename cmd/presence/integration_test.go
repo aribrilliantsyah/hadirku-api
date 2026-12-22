@@ -211,4 +211,77 @@ func TestBootstrapAndLogin(t *testing.T) {
 	if raw := request("GET", "/me", "", tokens["demo07"], 200); !strings.Contains(string(raw), `"supervisor_name":"Pengguna Demo 06"`) {
 		t.Fatalf("me of demo07: %s", raw)
 	}
+
+	// Lists page with limit/offset, report the full match count, and search on the server.
+	type page struct {
+		Items []struct {
+			ID       int64  `json:"id"`
+			Name     string `json:"name"`
+			Username string `json:"username"`
+			Status   string `json:"status"`
+			Kind     string `json:"kind"`
+		} `json:"items"`
+		Total  int64 `json:"total"`
+		Counts *struct {
+			Everyone int64 `json:"everyone"`
+			Missing  int64 `json:"missing"`
+		} `json:"counts"`
+	}
+	list := func(path, token string) page {
+		t.Helper()
+		var p page
+		if err := json.Unmarshal(request("GET", path, "", token, 200), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first, second := list("/users?limit=7&sort=name", adminToken), list("/users?limit=7&offset=7&sort=name", adminToken)
+	if first.Total != 20 || len(first.Items) != 7 || len(second.Items) != 7 || first.Items[6].ID == second.Items[0].ID {
+		t.Fatalf("users pages: total %d, %d+%d items", first.Total, len(first.Items), len(second.Items))
+	}
+	if p := list("/users?q=DEMO0%35", adminToken); p.Total != 1 || p.Items[0].Username != "demo05" {
+		t.Fatalf("user search is case-insensitive: %+v", p)
+	}
+	// LIKE wildcards in a search are literal text.
+	if p := list("/users?q=%25", adminToken); p.Total != 0 {
+		t.Fatalf("%% matched %d users", p.Total)
+	}
+	if p := list(fmt.Sprintf("/users?supervisor_id=%d", ids["demo06"]), adminToken); p.Total != 2 {
+		t.Fatalf("reports of demo06: %d", p.Total)
+	}
+	if p := list("/users?role=hrd&active=true", adminToken); p.Total < 1 {
+		t.Fatal("role filter found no HRD")
+	}
+	for _, bad := range []string{"limit=0", "limit=101", "offset=-1", "sort=password_hash", "role=root", "active=yes"} {
+		request("GET", "/users?"+bad, "", adminToken, 422)
+	}
+	if p := list("/team?q=demo08", tokens["demo06"]); p.Total != 1 || p.Items[0].Username != "demo08" || p.Counts == nil || p.Counts.Everyone != 1 {
+		t.Fatalf("team search: %+v", p)
+	}
+	if p := list("/team?limit=1", tokens["demo06"]); p.Total != 2 || len(p.Items) != 1 {
+		t.Fatalf("team page: %+v", p)
+	}
+	if p := list("/submissions?scope=filed&kind=overtime", tokens["demo06"]); p.Total != 1 || p.Items[0].ID != ot {
+		t.Fatalf("overtime filed by demo06: %+v", p)
+	}
+	if p := list("/submissions?scope=mine&status=rejected", tokens["demo07"]); p.Total != 1 || p.Items[0].ID != leave {
+		t.Fatalf("rejected requests of demo07: %+v", p)
+	}
+	if p := list("/submissions?q=Migrasi", adminToken); p.Total != 1 || p.Items[0].ID != own {
+		t.Fatalf("search by reason: %+v", p)
+	}
+	if p := list("/approvals/decided?decision=rejected", tokens["demo05"]); p.Total != 1 || p.Items[0].ID != leave {
+		t.Fatalf("rejections by demo05: %+v", p)
+	}
+	if p := list("/attendance/monitor?state=missing&limit=5", adminToken); len(p.Items) > 5 || p.Counts == nil || p.Total != p.Counts.Missing {
+		t.Fatalf("monitor missing: %+v", p)
+	}
+	var tree []struct {
+		ID           int64  `json:"id"`
+		SupervisorID *int64 `json:"supervisor_id"`
+	}
+	if err := json.Unmarshal(request("GET", "/users/hierarchy", "", adminToken, 200), &tree); err != nil || len(tree) != 7 {
+		t.Fatalf("hierarchy has %d people: %v", len(tree), err)
+	}
+	request("GET", "/users/hierarchy", "", tokens["demo04"], 403)
 }

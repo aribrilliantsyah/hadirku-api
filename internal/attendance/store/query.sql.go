@@ -315,10 +315,21 @@ func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) 
 }
 
 const decidedApprovals = `-- name: DecidedApprovals :many
-SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,a.status AS decision,a.decided_at,u.name AS user_name,b.name AS submitted_by_name
-FROM submission_approvals a JOIN submissions s ON s.id=a.submission_id JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
-WHERE a.decided_by=$1 ORDER BY a.decided_at DESC, s.id DESC LIMIT 200
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,a.status AS decision,a.decided_at,u.name AS user_name,b.name AS submitted_by_name,t.name AS absence_type_name
+FROM submission_approvals a JOIN submissions s ON s.id=a.submission_id JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE a.decided_by=$1 AND ($2::text IS NULL OR s.kind=$2) AND ($3::text IS NULL OR a.status=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR b.name ILIKE $4 OR s.reason ILIKE $4 OR t.name ILIKE $4)
+ORDER BY a.decided_at DESC, s.id DESC LIMIT $6 OFFSET $5
 `
+
+type DecidedApprovalsParams struct {
+	Uid      pgtype.Int8 `json:"uid"`
+	Kind     pgtype.Text `json:"kind"`
+	Decision pgtype.Text `json:"decision"`
+	Q        pgtype.Text `json:"q"`
+	Off      int32       `json:"off"`
+	Lim      int32       `json:"lim"`
+}
 
 type DecidedApprovalsRow struct {
 	ID              int64              `json:"id"`
@@ -342,10 +353,18 @@ type DecidedApprovalsRow struct {
 	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
 	UserName        string             `json:"user_name"`
 	SubmittedByName string             `json:"submitted_by_name"`
+	AbsenceTypeName pgtype.Text        `json:"absence_type_name"`
 }
 
-func (q *Queries) DecidedApprovals(ctx context.Context, decidedBy pgtype.Int8) ([]DecidedApprovalsRow, error) {
-	rows, err := q.db.Query(ctx, decidedApprovals, decidedBy)
+func (q *Queries) DecidedApprovals(ctx context.Context, arg DecidedApprovalsParams) ([]DecidedApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, decidedApprovals,
+		arg.Uid,
+		arg.Kind,
+		arg.Decision,
+		arg.Q,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -375,6 +394,7 @@ func (q *Queries) DecidedApprovals(ctx context.Context, decidedBy pgtype.Int8) (
 			&i.DecidedAt,
 			&i.UserName,
 			&i.SubmittedByName,
+			&i.AbsenceTypeName,
 		); err != nil {
 			return nil, err
 		}
@@ -384,6 +404,31 @@ func (q *Queries) DecidedApprovals(ctx context.Context, decidedBy pgtype.Int8) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const decidedApprovalsCount = `-- name: DecidedApprovalsCount :one
+SELECT count(*) FROM submission_approvals a JOIN submissions s ON s.id=a.submission_id JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE a.decided_by=$1 AND ($2::text IS NULL OR s.kind=$2) AND ($3::text IS NULL OR a.status=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR b.name ILIKE $4 OR s.reason ILIKE $4 OR t.name ILIKE $4)
+`
+
+type DecidedApprovalsCountParams struct {
+	Uid      pgtype.Int8 `json:"uid"`
+	Kind     pgtype.Text `json:"kind"`
+	Decision pgtype.Text `json:"decision"`
+	Q        pgtype.Text `json:"q"`
+}
+
+func (q *Queries) DecidedApprovalsCount(ctx context.Context, arg DecidedApprovalsCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, decidedApprovalsCount,
+		arg.Uid,
+		arg.Kind,
+		arg.Decision,
+		arg.Q,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteHoliday = `-- name: DeleteHoliday :execrows
@@ -401,8 +446,18 @@ func (q *Queries) DeleteHoliday(ctx context.Context, day string) (int64, error) 
 const employeeBalances = `-- name: EmployeeBalances :many
 SELECT u.id AS user_id,u.name,greatest(0,o.annual_leave-count(s.id))::int AS remaining
 FROM users u CROSS JOIN office_config o LEFT JOIN submissions s ON s.user_id=u.id AND s.status='approved' AND s.cut_leave AND extract(year FROM s.work_date)=$1::int
-WHERE u.active AND u.role='karyawan' GROUP BY u.id,o.annual_leave ORDER BY u.name,u.id
+WHERE u.active AND u.role='karyawan' AND ($2::text IS NULL OR u.name ILIKE $2) GROUP BY u.id,o.annual_leave
+ORDER BY CASE WHEN $3::text='remaining' THEN greatest(0,o.annual_leave-count(s.id)) END, lower(u.name), u.id
+LIMIT $5 OFFSET $4
 `
+
+type EmployeeBalancesParams struct {
+	Year int32       `json:"year"`
+	Q    pgtype.Text `json:"q"`
+	Sort string      `json:"sort"`
+	Off  int32       `json:"off"`
+	Lim  int32       `json:"lim"`
+}
 
 type EmployeeBalancesRow struct {
 	UserID    int64  `json:"user_id"`
@@ -410,8 +465,14 @@ type EmployeeBalancesRow struct {
 	Remaining int32  `json:"remaining"`
 }
 
-func (q *Queries) EmployeeBalances(ctx context.Context, year int32) ([]EmployeeBalancesRow, error) {
-	rows, err := q.db.Query(ctx, employeeBalances, year)
+func (q *Queries) EmployeeBalances(ctx context.Context, arg EmployeeBalancesParams) ([]EmployeeBalancesRow, error) {
+	rows, err := q.db.Query(ctx, employeeBalances,
+		arg.Year,
+		arg.Q,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -428,6 +489,17 @@ func (q *Queries) EmployeeBalances(ctx context.Context, year int32) ([]EmployeeB
 		return nil, err
 	}
 	return items, nil
+}
+
+const employeeBalancesCount = `-- name: EmployeeBalancesCount :one
+SELECT count(*) FROM users u WHERE u.active AND u.role='karyawan' AND ($1::text IS NULL OR u.name ILIKE $1)
+`
+
+func (q *Queries) EmployeeBalancesCount(ctx context.Context, q_ pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, employeeBalancesCount, q_)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const endOvertime = `-- name: EndOvertime :one
@@ -544,11 +616,32 @@ func (q *Queries) HasReports(ctx context.Context, supervisorID pgtype.Int8) (boo
 }
 
 const history = `-- name: History :many
-SELECT user_id, work_date, mode, check_in, check_out, latitude, longitude, checkout_latitude, checkout_longitude, late_minutes, required_minutes FROM attendance WHERE user_id=$1 ORDER BY work_date DESC LIMIT 366
+SELECT user_id, work_date, mode, check_in, check_out, latitude, longitude, checkout_latitude, checkout_longitude, late_minutes, required_minutes FROM attendance WHERE user_id=$1
+ AND ($2::date IS NULL OR work_date>=$2) AND ($3::date IS NULL OR work_date<=$3)
+ AND ($4::text IS NULL OR mode=$4)
+ORDER BY CASE WHEN $5::text='oldest' THEN work_date END, work_date DESC LIMIT $7 OFFSET $6
 `
 
-func (q *Queries) History(ctx context.Context, userID int64) ([]Attendance, error) {
-	rows, err := q.db.Query(ctx, history, userID)
+type HistoryParams struct {
+	UserID   int64       `json:"user_id"`
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+	Mode     pgtype.Text `json:"mode"`
+	Sort     string      `json:"sort"`
+	Off      int32       `json:"off"`
+	Lim      int32       `json:"lim"`
+}
+
+func (q *Queries) History(ctx context.Context, arg HistoryParams) ([]Attendance, error) {
+	rows, err := q.db.Query(ctx, history,
+		arg.UserID,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Mode,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -579,12 +672,53 @@ func (q *Queries) History(ctx context.Context, userID int64) ([]Attendance, erro
 	return items, nil
 }
 
-const holidays = `-- name: Holidays :many
-SELECT work_date, name FROM office_holidays ORDER BY work_date
+const historyCount = `-- name: HistoryCount :one
+SELECT count(*) FROM attendance WHERE user_id=$1
+ AND ($2::date IS NULL OR work_date>=$2) AND ($3::date IS NULL OR work_date<=$3)
+ AND ($4::text IS NULL OR mode=$4)
 `
 
-func (q *Queries) Holidays(ctx context.Context) ([]OfficeHoliday, error) {
-	rows, err := q.db.Query(ctx, holidays)
+type HistoryCountParams struct {
+	UserID   int64       `json:"user_id"`
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+	Mode     pgtype.Text `json:"mode"`
+}
+
+func (q *Queries) HistoryCount(ctx context.Context, arg HistoryCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, historyCount,
+		arg.UserID,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Mode,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const holidays = `-- name: Holidays :many
+SELECT work_date, name FROM office_holidays WHERE ($1::int IS NULL OR extract(year FROM work_date)=$1)
+ AND ($2::text IS NULL OR name ILIKE $2)
+ORDER BY CASE WHEN $3::text='newest' THEN work_date END DESC, work_date LIMIT $5 OFFSET $4
+`
+
+type HolidaysParams struct {
+	Year pgtype.Int4 `json:"year"`
+	Q    pgtype.Text `json:"q"`
+	Sort string      `json:"sort"`
+	Off  int32       `json:"off"`
+	Lim  int32       `json:"lim"`
+}
+
+func (q *Queries) Holidays(ctx context.Context, arg HolidaysParams) ([]OfficeHoliday, error) {
+	rows, err := q.db.Query(ctx, holidays,
+		arg.Year,
+		arg.Q,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +737,23 @@ func (q *Queries) Holidays(ctx context.Context) ([]OfficeHoliday, error) {
 	return items, nil
 }
 
+const holidaysCount = `-- name: HolidaysCount :one
+SELECT count(*) FROM office_holidays WHERE ($1::int IS NULL OR extract(year FROM work_date)=$1)
+ AND ($2::text IS NULL OR name ILIKE $2)
+`
+
+type HolidaysCountParams struct {
+	Year pgtype.Int4 `json:"year"`
+	Q    pgtype.Text `json:"q"`
+}
+
+func (q *Queries) HolidaysCount(ctx context.Context, arg HolidaysCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, holidaysCount, arg.Year, arg.Q)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const lockUser = `-- name: LockUser :one
 SELECT can_wfh FROM users WHERE id=$1 AND active FOR UPDATE
 `
@@ -615,12 +766,28 @@ func (q *Queries) LockUser(ctx context.Context, id int64) (bool, error) {
 }
 
 const monitor = `-- name: Monitor :many
-SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence,coalesce(a.late_minutes,0)::int AS late_minutes,sv.name AS supervisor_name
-FROM users u LEFT JOIN users sv ON sv.id=u.supervisor_id LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=$1::text::date
-LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=$1::text::date AND s.kind='absence' AND s.status='approved'
-LEFT JOIN absence_types t ON t.id=s.absence_type_id
-WHERE u.active AND u.role='karyawan' ORDER BY u.name,u.id
+WITH day AS (
+ SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence,coalesce(a.late_minutes,0)::int AS late_minutes,sv.name AS supervisor_name,
+  CASE WHEN t.name IS NOT NULL THEN 'leave' WHEN a.check_in IS NULL THEN 'missing' WHEN a.late_minutes>0 THEN 'late' ELSE 'present' END::text AS state
+ FROM users u LEFT JOIN users sv ON sv.id=u.supervisor_id LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=$5::text::date
+ LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=$5::text::date AND s.kind='absence' AND s.status='approved'
+ LEFT JOIN absence_types t ON t.id=s.absence_type_id
+ WHERE u.active AND u.role='karyawan' AND ($6::text IS NULL OR u.name ILIKE $6 OR sv.name ILIKE $6)
+)
+SELECT user_id, name, check_in, check_out, mode, absence, late_minutes, supervisor_name, state FROM day WHERE $1::text IS NULL OR state=$1 OR ($1='attended' AND state IN ('present','late'))
+ORDER BY CASE WHEN $2::text='followup' THEN array_position(ARRAY['missing','late','leave','present'],state) END,
+ CASE WHEN $2::text='check_in' THEN check_in END, CASE WHEN $2::text='late' THEN late_minutes END DESC, lower(name), user_id
+LIMIT $4 OFFSET $3
 `
+
+type MonitorParams struct {
+	State pgtype.Text `json:"state"`
+	Sort  string      `json:"sort"`
+	Off   int32       `json:"off"`
+	Lim   int32       `json:"lim"`
+	Day   string      `json:"day"`
+	Q     pgtype.Text `json:"q"`
+}
 
 type MonitorRow struct {
 	UserID         int64              `json:"user_id"`
@@ -631,10 +798,19 @@ type MonitorRow struct {
 	Absence        pgtype.Text        `json:"absence"`
 	LateMinutes    int32              `json:"late_minutes"`
 	SupervisorName pgtype.Text        `json:"supervisor_name"`
+	State          string             `json:"state"`
 }
 
-func (q *Queries) Monitor(ctx context.Context, day string) ([]MonitorRow, error) {
-	rows, err := q.db.Query(ctx, monitor, day)
+// Status per person on a day: missing (no check-in, no approved absence), late, present (on time), leave.
+func (q *Queries) Monitor(ctx context.Context, arg MonitorParams) ([]MonitorRow, error) {
+	rows, err := q.db.Query(ctx, monitor,
+		arg.State,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+		arg.Day,
+		arg.Q,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -651,6 +827,7 @@ func (q *Queries) Monitor(ctx context.Context, day string) ([]MonitorRow, error)
 			&i.Absence,
 			&i.LateMinutes,
 			&i.SupervisorName,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}
@@ -660,6 +837,45 @@ func (q *Queries) Monitor(ctx context.Context, day string) ([]MonitorRow, error)
 		return nil, err
 	}
 	return items, nil
+}
+
+const monitorCounts = `-- name: MonitorCounts :one
+WITH day AS (
+ SELECT CASE WHEN t.name IS NOT NULL THEN 'leave' WHEN a.check_in IS NULL THEN 'missing' WHEN a.late_minutes>0 THEN 'late' ELSE 'present' END AS state
+ FROM users u LEFT JOIN users sv ON sv.id=u.supervisor_id LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=$1::text::date
+ LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=$1::text::date AND s.kind='absence' AND s.status='approved'
+ LEFT JOIN absence_types t ON t.id=s.absence_type_id
+ WHERE u.active AND u.role='karyawan' AND ($2::text IS NULL OR u.name ILIKE $2 OR sv.name ILIKE $2)
+)
+SELECT count(*) AS everyone,count(*) FILTER(WHERE state='missing') AS missing,count(*) FILTER(WHERE state='late') AS late,
+ count(*) FILTER(WHERE state='present') AS present,count(*) FILTER(WHERE state='leave') AS leave FROM day
+`
+
+type MonitorCountsParams struct {
+	Day string      `json:"day"`
+	Q   pgtype.Text `json:"q"`
+}
+
+type MonitorCountsRow struct {
+	Everyone int64 `json:"everyone"`
+	Missing  int64 `json:"missing"`
+	Late     int64 `json:"late"`
+	Present  int64 `json:"present"`
+	Leave    int64 `json:"leave"`
+}
+
+// Counts for every state, under the same search, so filter chips show real numbers.
+func (q *Queries) MonitorCounts(ctx context.Context, arg MonitorCountsParams) (MonitorCountsRow, error) {
+	row := q.db.QueryRow(ctx, monitorCounts, arg.Day, arg.Q)
+	var i MonitorCountsRow
+	err := row.Scan(
+		&i.Everyone,
+		&i.Missing,
+		&i.Late,
+		&i.Present,
+		&i.Leave,
+	)
+	return i, err
 }
 
 const office = `-- name: Office :one
@@ -684,16 +900,24 @@ func (q *Queries) Office(ctx context.Context) (OfficeConfig, error) {
 }
 
 const pendingApprovals = `-- name: PendingApprovals :many
-SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN LATERAL (
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,u.name AS user_name,b.name AS submitted_by_name,t.name AS absence_type_name FROM submissions s JOIN LATERAL (
  SELECT step,stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
-) a ON true JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+) a ON true JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by LEFT JOIN absence_types t ON t.id=s.absence_type_id
 WHERE s.status='pending' AND (a.approver_id=$1::bigint OR (a.stage='hrd' AND $2::bool AND EXISTS(SELECT 1 FROM users m WHERE m.id=$1::bigint AND m.supervisor_id IS NULL)))
-ORDER BY s.created_at, s.id LIMIT 500
+ AND ($3::text IS NULL OR s.kind=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR b.name ILIKE $4 OR s.reason ILIKE $4 OR t.name ILIKE $4)
+ORDER BY CASE WHEN $5::text='work_date' THEN s.work_date END, CASE WHEN $5::text='newest' THEN s.created_at END DESC, s.created_at, s.id
+LIMIT $7 OFFSET $6
 `
 
 type PendingApprovalsParams struct {
-	Uid     int64 `json:"uid"`
-	Manager bool  `json:"manager"`
+	Uid     int64       `json:"uid"`
+	Manager bool        `json:"manager"`
+	Kind    pgtype.Text `json:"kind"`
+	Q       pgtype.Text `json:"q"`
+	Sort    string      `json:"sort"`
+	Off     int32       `json:"off"`
+	Lim     int32       `json:"lim"`
 }
 
 type PendingApprovalsRow struct {
@@ -716,10 +940,19 @@ type PendingApprovalsRow struct {
 	Stage           string             `json:"stage"`
 	UserName        string             `json:"user_name"`
 	SubmittedByName string             `json:"submitted_by_name"`
+	AbsenceTypeName pgtype.Text        `json:"absence_type_name"`
 }
 
 func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsParams) ([]PendingApprovalsRow, error) {
-	rows, err := q.db.Query(ctx, pendingApprovals, arg.Uid, arg.Manager)
+	rows, err := q.db.Query(ctx, pendingApprovals,
+		arg.Uid,
+		arg.Manager,
+		arg.Kind,
+		arg.Q,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -747,6 +980,7 @@ func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsPara
 			&i.Stage,
 			&i.UserName,
 			&i.SubmittedByName,
+			&i.AbsenceTypeName,
 		); err != nil {
 			return nil, err
 		}
@@ -758,14 +992,59 @@ func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsPara
 	return items, nil
 }
 
+const pendingApprovalsCount = `-- name: PendingApprovalsCount :one
+SELECT count(*) FROM submissions s JOIN LATERAL (
+ SELECT stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
+) a ON true JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE s.status='pending' AND (a.approver_id=$1::bigint OR (a.stage='hrd' AND $2::bool AND EXISTS(SELECT 1 FROM users m WHERE m.id=$1::bigint AND m.supervisor_id IS NULL)))
+ AND ($3::text IS NULL OR s.kind=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR b.name ILIKE $4 OR s.reason ILIKE $4 OR t.name ILIKE $4)
+`
+
+type PendingApprovalsCountParams struct {
+	Uid     int64       `json:"uid"`
+	Manager bool        `json:"manager"`
+	Kind    pgtype.Text `json:"kind"`
+	Q       pgtype.Text `json:"q"`
+}
+
+func (q *Queries) PendingApprovalsCount(ctx context.Context, arg PendingApprovalsCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, pendingApprovalsCount,
+		arg.Uid,
+		arg.Manager,
+		arg.Kind,
+		arg.Q,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const requests = `-- name: Requests :many
-SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
-WHERE s.user_id=$1 OR s.submitted_by=$1 OR $2::bool ORDER BY s.id DESC LIMIT 500
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,u.name AS user_name,b.name AS submitted_by_name,t.name AS absence_type_name FROM submissions s JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE CASE $1::text WHEN 'mine' THEN s.user_id=$2 WHEN 'filed' THEN s.submitted_by=$2 AND s.user_id<>$2
+  ELSE s.user_id=$2 OR s.submitted_by=$2 OR $3::bool END
+ AND ($4::text IS NULL OR s.kind=$4) AND ($5::text IS NULL OR s.status=$5)
+ AND ($6::date IS NULL OR s.work_date>=$6) AND ($7::date IS NULL OR s.work_date<=$7)
+ AND ($8::bigint IS NULL OR s.user_id=$8)
+ AND ($9::text IS NULL OR u.name ILIKE $9 OR s.reason ILIKE $9 OR t.name ILIKE $9)
+ORDER BY CASE WHEN $10::text='work_date' THEN s.work_date END DESC, CASE WHEN $10::text='oldest' THEN s.id END, s.id DESC
+LIMIT $12 OFFSET $11
 `
 
 type RequestsParams struct {
-	UserID   int64 `json:"user_id"`
-	AllUsers bool  `json:"all_users"`
+	Scope    string      `json:"scope"`
+	Viewer   int64       `json:"viewer"`
+	AllUsers bool        `json:"all_users"`
+	Kind     pgtype.Text `json:"kind"`
+	Status   pgtype.Text `json:"status"`
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+	Person   pgtype.Int8 `json:"person"`
+	Q        pgtype.Text `json:"q"`
+	Sort     string      `json:"sort"`
+	Off      int32       `json:"off"`
+	Lim      int32       `json:"lim"`
 }
 
 type RequestsRow struct {
@@ -786,10 +1065,26 @@ type RequestsRow struct {
 	SubmittedBy     int64              `json:"submitted_by"`
 	UserName        string             `json:"user_name"`
 	SubmittedByName string             `json:"submitted_by_name"`
+	AbsenceTypeName pgtype.Text        `json:"absence_type_name"`
 }
 
+// Scope "mine" is the person's own requests, "filed" what they filed for others,
+// "all" everything visible to them (their own and filed, or every request for HRD and admin).
 func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]RequestsRow, error) {
-	rows, err := q.db.Query(ctx, requests, arg.UserID, arg.AllUsers)
+	rows, err := q.db.Query(ctx, requests,
+		arg.Scope,
+		arg.Viewer,
+		arg.AllUsers,
+		arg.Kind,
+		arg.Status,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Person,
+		arg.Q,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -815,6 +1110,7 @@ func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]RequestsR
 			&i.SubmittedBy,
 			&i.UserName,
 			&i.SubmittedByName,
+			&i.AbsenceTypeName,
 		); err != nil {
 			return nil, err
 		}
@@ -824,6 +1120,45 @@ func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]RequestsR
 		return nil, err
 	}
 	return items, nil
+}
+
+const requestsCount = `-- name: RequestsCount :one
+SELECT count(*) FROM submissions s JOIN users u ON u.id=s.user_id LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE CASE $1::text WHEN 'mine' THEN s.user_id=$2 WHEN 'filed' THEN s.submitted_by=$2 AND s.user_id<>$2
+  ELSE s.user_id=$2 OR s.submitted_by=$2 OR $3::bool END
+ AND ($4::text IS NULL OR s.kind=$4) AND ($5::text IS NULL OR s.status=$5)
+ AND ($6::date IS NULL OR s.work_date>=$6) AND ($7::date IS NULL OR s.work_date<=$7)
+ AND ($8::bigint IS NULL OR s.user_id=$8)
+ AND ($9::text IS NULL OR u.name ILIKE $9 OR s.reason ILIKE $9 OR t.name ILIKE $9)
+`
+
+type RequestsCountParams struct {
+	Scope    string      `json:"scope"`
+	Viewer   int64       `json:"viewer"`
+	AllUsers bool        `json:"all_users"`
+	Kind     pgtype.Text `json:"kind"`
+	Status   pgtype.Text `json:"status"`
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+	Person   pgtype.Int8 `json:"person"`
+	Q        pgtype.Text `json:"q"`
+}
+
+func (q *Queries) RequestsCount(ctx context.Context, arg RequestsCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, requestsCount,
+		arg.Scope,
+		arg.Viewer,
+		arg.AllUsers,
+		arg.Kind,
+		arg.Status,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Person,
+		arg.Q,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const seedOffice = `-- name: SeedOffice :exec
@@ -1024,14 +1359,29 @@ func (q *Queries) SupervisorChain(ctx context.Context, id int64) ([]SupervisorCh
 }
 
 const team = `-- name: Team :many
-SELECT u.id,u.username,u.name,u.role,a.check_in,a.check_out,coalesce(a.late_minutes,0)::int AS late_minutes,t.name AS absence,
- (SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports
-FROM users u
-LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date
-LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved'
-LEFT JOIN absence_types t ON t.id=s.absence_type_id
-WHERE u.supervisor_id=$1 AND u.active ORDER BY u.name,u.id
+WITH team AS (
+ SELECT u.id,u.username,u.name,u.role,a.check_in,a.check_out,coalesce(a.late_minutes,0)::int AS late_minutes,t.name AS absence,
+  (SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports,
+  CASE WHEN t.name IS NOT NULL THEN 'leave' WHEN a.check_in IS NULL THEN 'missing' WHEN a.late_minutes>0 THEN 'late' ELSE 'present' END::text AS state
+ FROM users u
+ LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date
+ LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved'
+ LEFT JOIN absence_types t ON t.id=s.absence_type_id
+ WHERE u.supervisor_id=$5 AND u.active AND ($6::text IS NULL OR u.name ILIKE $6 OR u.username ILIKE $6)
+)
+SELECT id, username, name, role, check_in, check_out, late_minutes, absence, reports, state FROM team WHERE $1::text IS NULL OR state=$1 OR ($1='attended' AND state IN ('present','late'))
+ORDER BY CASE WHEN $2::text='followup' THEN array_position(ARRAY['missing','late','leave','present'],state) END, lower(name), id
+LIMIT $4 OFFSET $3
 `
+
+type TeamParams struct {
+	State pgtype.Text `json:"state"`
+	Sort  string      `json:"sort"`
+	Off   int32       `json:"off"`
+	Lim   int32       `json:"lim"`
+	Lead  pgtype.Int8 `json:"lead"`
+	Q     pgtype.Text `json:"q"`
+}
 
 type TeamRow struct {
 	ID          int64              `json:"id"`
@@ -1043,10 +1393,18 @@ type TeamRow struct {
 	LateMinutes int32              `json:"late_minutes"`
 	Absence     pgtype.Text        `json:"absence"`
 	Reports     int32              `json:"reports"`
+	State       string             `json:"state"`
 }
 
-func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow, error) {
-	rows, err := q.db.Query(ctx, team, supervisorID)
+func (q *Queries) Team(ctx context.Context, arg TeamParams) ([]TeamRow, error) {
+	rows, err := q.db.Query(ctx, team,
+		arg.State,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+		arg.Lead,
+		arg.Q,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1064,6 +1422,7 @@ func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow
 			&i.LateMinutes,
 			&i.Absence,
 			&i.Reports,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}
@@ -1073,6 +1432,45 @@ func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const teamCounts = `-- name: TeamCounts :one
+WITH team AS (
+ SELECT CASE WHEN t.name IS NOT NULL THEN 'leave' WHEN a.check_in IS NULL THEN 'missing' WHEN a.late_minutes>0 THEN 'late' ELSE 'present' END AS state
+ FROM users u
+ LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date
+ LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved'
+ LEFT JOIN absence_types t ON t.id=s.absence_type_id
+ WHERE u.supervisor_id=$1 AND u.active AND ($2::text IS NULL OR u.name ILIKE $2 OR u.username ILIKE $2)
+)
+SELECT count(*) AS everyone,count(*) FILTER(WHERE state='missing') AS missing,count(*) FILTER(WHERE state='late') AS late,
+ count(*) FILTER(WHERE state='present') AS present,count(*) FILTER(WHERE state='leave') AS leave FROM team
+`
+
+type TeamCountsParams struct {
+	Lead pgtype.Int8 `json:"lead"`
+	Q    pgtype.Text `json:"q"`
+}
+
+type TeamCountsRow struct {
+	Everyone int64 `json:"everyone"`
+	Missing  int64 `json:"missing"`
+	Late     int64 `json:"late"`
+	Present  int64 `json:"present"`
+	Leave    int64 `json:"leave"`
+}
+
+func (q *Queries) TeamCounts(ctx context.Context, arg TeamCountsParams) (TeamCountsRow, error) {
+	row := q.db.QueryRow(ctx, teamCounts, arg.Lead, arg.Q)
+	var i TeamCountsRow
+	err := row.Scan(
+		&i.Everyone,
+		&i.Missing,
+		&i.Late,
+		&i.Present,
+		&i.Leave,
+	)
+	return i, err
 }
 
 const today = `-- name: Today :one

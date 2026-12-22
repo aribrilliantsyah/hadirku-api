@@ -34,6 +34,19 @@ demo04 (HRD, puncak)
 
 Lembur `demo07` diajukan `demo06`, disetujui `demo05`, lalu `demo04`. Cuti `demo07` diajukan sendiri lalu melewati `demo06`, `demo05`, dan `demo04`. Jika ditolak di tahap mana pun, pengajuan selesai. Rincian aturan ada di [internal/attendance/README.md](internal/attendance/README.md).
 
+## Daftar data
+
+Setiap endpoint yang mengembalikan daftar memakai halaman, pencarian, dan urutan dengan parameter yang sama:
+
+| Parameter | Isi |
+| --- | --- |
+| `limit` | 1 sampai 100 baris per halaman, default 20. |
+| `offset` | Jumlah baris yang dilewati. Halaman berikutnya memakai `offset` + `limit`. |
+| `q` | Cari teks tanpa membedakan huruf besar dan kecil. `%` dan `_` dibaca sebagai teks biasa. |
+| `sort` | Salah satu urutan yang tersedia di endpoint itu. |
+
+Respons berbentuk `{"items": [...], "total": n}`. `total` menghitung semua baris yang cocok dengan filter, sehingga klien bisa menampilkan nomor halaman (dashboard) atau berhenti memuat saat daftar habis (mobile). Daftar presensi tim dan pantau kehadiran juga mengirim `counts`, yaitu jumlah per status dengan pencarian yang sama. Nilai di luar ketentuan ditolak dengan `422`, misalnya `invalid_limit` atau `invalid_sort`. Filter tiap endpoint tercantum di [dokumentasi interaktif](http://127.0.0.1:8080/docs).
+
 ## Stack
 
 | Bagian | Teknologi |

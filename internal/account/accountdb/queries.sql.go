@@ -54,6 +54,32 @@ func (q *Queries) ConsumeReset(ctx context.Context, digest []byte) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const countUsers = `-- name: CountUsers :one
+SELECT count(*) FROM users u
+WHERE ($1::bool IS NULL OR u.active=$1) AND ($2::text IS NULL OR u.role=$2)
+ AND ($3::bigint IS NULL OR ($3=0 AND u.supervisor_id IS NULL) OR u.supervisor_id=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR u.username ILIKE $4 OR u.email ILIKE $4 OR u.user_code ILIKE $4)
+`
+
+type CountUsersParams struct {
+	Active     pgtype.Bool `json:"active"`
+	Role       pgtype.Text `json:"role"`
+	Supervisor pgtype.Int8 `json:"supervisor"`
+	Q          pgtype.Text `json:"q"`
+}
+
+func (q *Queries) CountUsers(ctx context.Context, arg CountUsersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsers,
+		arg.Active,
+		arg.Role,
+		arg.Supervisor,
+		arg.Q,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users(username,name,role,email,password_hash,can_wfh,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id
 `
@@ -128,6 +154,43 @@ func (q *Queries) FindReset(ctx context.Context, digest []byte) (int64, error) {
 	return user_id, err
 }
 
+const hierarchy = `-- name: Hierarchy :many
+SELECT id,name,role,supervisor_id FROM users WHERE active AND (supervisor_id IS NOT NULL OR EXISTS(SELECT 1 FROM users r WHERE r.supervisor_id=users.id AND r.active)) ORDER BY lower(name),id
+`
+
+type HierarchyRow struct {
+	ID           int64       `json:"id"`
+	Name         string      `json:"name"`
+	Role         string      `json:"role"`
+	SupervisorID pgtype.Int8 `json:"supervisor_id"`
+}
+
+// The whole active hierarchy in one call (id, name, role, supervisor), for the org chart and pickers.
+func (q *Queries) Hierarchy(ctx context.Context) ([]HierarchyRow, error) {
+	rows, err := q.db.Query(ctx, hierarchy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HierarchyRow{}
+	for rows.Next() {
+		var i HierarchyRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Role,
+			&i.SupervisorID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const identity = `-- name: Identity :one
 SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE digest=$1 AND expires_at>now() AND u.active
 `
@@ -175,8 +238,25 @@ func (q *Queries) IssueReset(ctx context.Context, arg IssueResetParams) (int64, 
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users ORDER BY id LIMIT 100 OFFSET $1::int
+SELECT u.id,u.username,u.name,u.email,u.role,u.can_wfh,u.active,u.device_required,u.user_code,u.phone,u.address,u.description,u.started_work_at,u.profile_picture,u.supervisor_id,
+ s.name AS supervisor_name,(u.device_id IS NOT NULL)::bool AS device_bound,(SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports
+FROM users u LEFT JOIN users s ON s.id=u.supervisor_id
+WHERE ($1::bool IS NULL OR u.active=$1) AND ($2::text IS NULL OR u.role=$2)
+ AND ($3::bigint IS NULL OR ($3=0 AND u.supervisor_id IS NULL) OR u.supervisor_id=$3)
+ AND ($4::text IS NULL OR u.name ILIKE $4 OR u.username ILIKE $4 OR u.email ILIKE $4 OR u.user_code ILIKE $4)
+ORDER BY CASE WHEN $5::text='name' THEN lower(u.name) END, CASE WHEN $5::text='newest' THEN u.id END DESC, u.id
+LIMIT $7 OFFSET $6
 `
+
+type ListUsersParams struct {
+	Active     pgtype.Bool `json:"active"`
+	Role       pgtype.Text `json:"role"`
+	Supervisor pgtype.Int8 `json:"supervisor"`
+	Q          pgtype.Text `json:"q"`
+	Sort       string      `json:"sort"`
+	Off        int32       `json:"off"`
+	Lim        int32       `json:"lim"`
+}
 
 type ListUsersRow struct {
 	ID             int64       `json:"id"`
@@ -194,10 +274,22 @@ type ListUsersRow struct {
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
 	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
+	SupervisorName pgtype.Text `json:"supervisor_name"`
+	DeviceBound    bool        `json:"device_bound"`
+	Reports        int32       `json:"reports"`
 }
 
-func (q *Queries) ListUsers(ctx context.Context, skip int32) ([]ListUsersRow, error) {
-	rows, err := q.db.Query(ctx, listUsers, skip)
+// supervisor=0 lists people without a supervisor.
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
+	rows, err := q.db.Query(ctx, listUsers,
+		arg.Active,
+		arg.Role,
+		arg.Supervisor,
+		arg.Q,
+		arg.Sort,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +313,9 @@ func (q *Queries) ListUsers(ctx context.Context, skip int32) ([]ListUsersRow, er
 			&i.StartedWorkAt,
 			&i.ProfilePicture,
 			&i.SupervisorID,
+			&i.SupervisorName,
+			&i.DeviceBound,
+			&i.Reports,
 		); err != nil {
 			return nil, err
 		}

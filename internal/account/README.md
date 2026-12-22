@@ -12,7 +12,8 @@ Semua rute memakai awalan /api/v2. Kirim JSON dan gunakan Authorization Bearer p
 | POST /auth/recovery/confirm | token, new_password. Mengakhiri semua sesi. |
 | GET /me | Profil sendiri. |
 | PUT /me/password | current_password dan new_password. |
-| GET /users?offset=0 | Admin, maksimum 100 pengguna per halaman. |
+| GET /users | Admin. Daftar berhalaman; `q` mencari nama, username, email, atau kode pegawai. Filter `role`, `active`, dan `supervisor_id` (0 untuk tanpa atasan). Urutan `id`, `name`, atau `newest`. Setiap baris memuat nama atasan, status perangkat, dan jumlah anggota tim. |
+| GET /users/hierarchy | Admin. Semua akun aktif yang punya atasan atau anggota tim, untuk bagan struktur atasan. |
 | GET /users/{id} | Admin, HRD atau pemilik akun. |
 | POST /users | Admin mengirim username, password, name, email, role, can_wfh, device_required dan supervisor_id (opsional). |
 | PUT /users/{id} | Admin mengirim name, email, role, can_wfh, device_required, supervisor_id dan active. Pakai active=false untuk menonaktifkan. |

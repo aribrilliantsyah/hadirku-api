@@ -3,13 +3,13 @@ package account
 import (
 	"errors"
 	"github.com/jackc/pgx/v5/pgtype"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 	"golang.org/x/crypto/bcrypt"
 	db "presence/internal/account/accountdb"
+	"presence/internal/listing"
 )
 
 type userFields struct {
@@ -104,16 +104,42 @@ func (s service) show(c *echo.Context, id int64) error {
 	}
 	return c.JSON(200, u)
 }
+
+// List pages accounts. q searches name, username, email and employee code;
+// supervisor_id=0 lists people without a supervisor.
 func (s service) list(c *echo.Context) error {
-	offset := int64(0)
-	var err error
-	if v := c.QueryParam("offset"); v != "" {
-		offset, err = strconv.ParseInt(v, 10, 32)
-		if err != nil || offset < 0 {
-			return echo.NewHTTPError(400, "invalid_offset")
-		}
+	p, err := listing.Parse(c, "id", "name", "newest")
+	if err != nil {
+		return err
 	}
-	rows, err := s.q.ListUsers(c.Request().Context(), int32(offset))
+	role, err := listing.Enum(c, "role", "admin", "hrd", "karyawan")
+	if err != nil {
+		return err
+	}
+	active, err := listing.Bool(c, "active")
+	if err != nil {
+		return err
+	}
+	boss, err := listing.ID(c, "supervisor_id")
+	if err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	rows, err := s.q.ListUsers(ctx, db.ListUsersParams{Active: active, Role: listing.Text(role), Supervisor: boss, Q: p.Q, Sort: p.Sort, Off: p.Offset, Lim: p.Limit})
+	if err != nil {
+		return err
+	}
+	total, err := s.q.CountUsers(ctx, db.CountUsersParams{Active: active, Role: listing.Text(role), Supervisor: boss, Q: p.Q})
+	if err != nil {
+		return err
+	}
+	return c.JSON(200, listing.Page[db.ListUsersRow]{Items: rows, Total: total})
+}
+
+// Hierarchy returns every active person who has a supervisor or reports, so the
+// org chart does not depend on which page of users is loaded.
+func (s service) hierarchy(c *echo.Context) error {
+	rows, err := s.q.Hierarchy(c.Request().Context())
 	if err != nil {
 		return err
 	}

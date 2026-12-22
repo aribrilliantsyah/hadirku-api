@@ -9,7 +9,6 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"presence/internal/attendance/store"
@@ -85,6 +84,7 @@ func Register(g *echo.Group, pool *pgxpool.Pool, v *validator.Validate) {
 	a := api{store.New(pool), pool, v}
 	a.holidayRoutes(g)
 	a.dashboardRoutes(g)
+	a.listRoutes(g)
 	g.GET("/office", a.handler(func(r request) (any, error) { return officeResponse(a.q.Office(r.ctx)) }, 200, false))
 	g.PUT("/office", a.handler(a.office, 200, true))
 	g.GET("/absence-types", a.handler(func(r request) (any, error) { return a.q.Types(r.ctx, r.manager) }, 200, false))
@@ -92,22 +92,9 @@ func Register(g *echo.Group, pool *pgxpool.Pool, v *validator.Validate) {
 	g.PUT("/absence-types/:id", a.handler(a.updateType, 200, true))
 	g.POST("/attendance/check-in", a.handler(a.checkIn, 201, false))
 	g.POST("/attendance/check-out", a.handler(a.checkOut, 200, false))
-	g.GET("/attendance", a.handler(func(r request) (any, error) { return a.q.History(r.ctx, r.user) }, 200, false))
 	g.POST("/submissions", a.handler(a.submit, 201, false))
-	g.GET("/submissions", a.handler(func(r request) (any, error) {
-		return a.q.Requests(r.ctx, store.RequestsParams{UserID: r.user, AllUsers: r.manager})
-	}, 200, false))
 	g.POST("/submissions/:id/decision", a.handler(a.decide, 200, false))
 	g.GET("/submissions/:id/approvals", a.handler(a.approvals, 200, false))
-	g.GET("/approvals", a.handler(func(r request) (any, error) {
-		return a.q.PendingApprovals(r.ctx, store.PendingApprovalsParams{Uid: r.user, Manager: r.manager})
-	}, 200, false))
-	g.GET("/approvals/decided", a.handler(func(r request) (any, error) {
-		return a.q.DecidedApprovals(r.ctx, pgtype.Int8{Int64: r.user, Valid: true})
-	}, 200, false))
-	g.GET("/team", a.handler(func(r request) (any, error) {
-		return a.q.Team(r.ctx, pgtype.Int8{Int64: r.user, Valid: true})
-	}, 200, false))
 	g.POST("/overtime/start", a.handler(a.startOvertime, 200, false))
 	g.POST("/overtime/:id/end", a.handler(func(r request) (any, error) {
 		id, e := r.id()

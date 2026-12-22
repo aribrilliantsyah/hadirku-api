@@ -6,18 +6,18 @@ Seluruh rute memakai Bearer token dan prefix `/api/v2`. Tanggal kerja mengikuti 
 |---|---|
 | GET /office | Konfigurasi kantor |
 | PUT /office | Manager. Objek lengkap dengan name, latitude, longitude, radius_m, annual_leave, cutoff_day, starts dan ends (HH:MM). |
-| GET /holidays | Kalender libur kantor |
+| GET /holidays | Kalender libur kantor, berhalaman. Filter `year`, cari nama dengan `q`. |
 | PUT atau DELETE /holidays/:date | Manager. Gunakan tanggal YYYY-MM-DD dan body {"name":"Libur kantor"} untuk PUT. |
 | GET atau POST /absence-types | Daftar jenis atau buat jenis baru (manager) dengan name dan cut_annual_leave. |
 | PUT /absence-types/:id | Manager. Isi name, cut_annual_leave, active. Arsipkan dengan active=false. |
 | POST /attendance/check-in | mode (wfo atau wfh), latitude, longitude. WFO memerlukan lokasi dalam radius kantor. WFH memerlukan izin akun. |
 | POST /attendance/check-out | latitude, longitude. Shift WFO memerlukan lokasi kantor. |
-| GET /attendance | Riwayat pribadi, 366 entri terakhir |
+| GET /attendance | Riwayat pribadi berhalaman. Filter `from`, `to`, `mode`; urutan `newest` atau `oldest`. |
 | POST /submissions | kind (absence atau overtime), work_date, reason, attachment opsional. absence memerlukan absence_type_id dan selalu untuk diri sendiri. Atasan mengirim user_id anggota tim langsung untuk lembur. Satu pengajuan aktif per jenis dan tanggal. |
-| GET /submissions | 500 entri terakhir. Manager melihat seluruh pengajuan, pengguna lain melihat miliknya dan yang ia ajukan untuk tim. |
-| GET /team | Anggota tim langsung milik pengguna beserta presensi dan izin hari ini. |
-| GET /approvals | Pengajuan yang menunggu persetujuan pengguna, dengan nama karyawan dan pengaju. |
-| GET /approvals/decided | Tahap yang sudah diputuskan pengguna, terbaru lebih dulu. |
+| GET /submissions | Berhalaman. Manager melihat seluruh pengajuan, pengguna lain melihat miliknya dan yang ia ajukan untuk tim. `scope=mine` hanya milik sendiri, `scope=filed` hanya yang diajukan untuk orang lain. Filter `kind`, `status`, `from`, `to`, `user_id`; `q` mencari nama, alasan, atau jenis izin. |
+| GET /team | Anggota tim langsung beserta presensi dan izin hari ini, berhalaman. `q` mencari nama atau username, `state` menyaring status, `counts` memuat jumlah per status. Dipakai untuk memilih anggota saat mengajukan lembur. |
+| GET /approvals | Pengajuan yang menunggu persetujuan pengguna, berhalaman, terlama lebih dulu. Filter `kind`, cari `q`. `total` adalah jumlah yang perlu diputuskan. |
+| GET /approvals/decided | Tahap yang sudah diputuskan pengguna, terbaru lebih dulu. Filter `kind` dan `decision`, cari `q`. |
 | GET /submissions/:id/approvals | Tahap persetujuan beserta status dan siapa yang memutuskan. |
 | POST /submissions/:id/decision | approved atau rejected oleh penyetuju tahap yang sedang berjalan. cancelled oleh karyawan atau atasan yang mengajukan. Hanya dari pending. |
 | GET /leave-balance | Jatah cuti pribadi tahun berjalan. Cuti yang disetujui mengurangi jatah tahun tanggal cuti. |
@@ -26,7 +26,7 @@ Seluruh rute memakai Bearer token dan prefix `/api/v2`. Tanggal kerja mengikuti 
 
 Ubah kalender melalui endpoint holidays. Seed bawaan membuat konfigurasi kantor dan jenis Sakit, Cuti Tahunan, Acara Keluarga. Perintah seed berikutnya mempertahankan perubahan manager.
 
-Dashboard pribadi tersedia di GET /dashboard (jumlah hari izin/lembur disetujui dan jatah cuti tahun berjalan) dan GET /attendance/today (presensi serta semua pengajuan hari ini). Manager dapat menggunakan GET /attendance/monitor?date=YYYY-MM-DD untuk memantau seluruh karyawan aktif, termasuk yang belum masuk, dan GET /leave-balances?year=YYYY untuk jatah cuti per karyawan. Tanpa parameter, masing-masing menggunakan tanggal atau tahun saat ini.
+Dashboard pribadi tersedia di GET /dashboard (jumlah hari izin/lembur disetujui dan jatah cuti tahun berjalan) dan GET /attendance/today (presensi serta semua pengajuan hari ini). Manager dapat menggunakan GET /attendance/monitor?date=YYYY-MM-DD untuk memantau seluruh karyawan aktif, termasuk yang belum masuk, dan GET /leave-balances?year=YYYY untuk jatah cuti per karyawan. Tanpa parameter, masing-masing menggunakan tanggal atau tahun saat ini. Keduanya berhalaman dan bisa dicari dengan `q`. Pantau kehadiran menerima `state` (`missing`, `late`, `present`, `leave`, `attended`) dan urutan `followup` (belum absen lebih dulu), `name`, `check_in`, atau `late`.
 
 Jam masuk, jam pulang, dan tanggal kerja ditetapkan oleh PostgreSQL saat permintaan diproses. Klien menampilkan nilai `check_in` dan `check_out` dari respons API. Permintaan yang tertunda saat perangkat offline dicatat saat diproses server.
 

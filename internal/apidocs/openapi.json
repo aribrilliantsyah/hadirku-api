@@ -294,16 +294,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Profile"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UserListItem"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
           },
           "401": {
             "$ref": "#/components/responses/Error401"
@@ -313,20 +323,71 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
         },
         "parameters": [
           {
-            "name": "offset",
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "role",
+            "in": "query",
             "required": false,
+            "description": "Peran.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "admin",
+                "hrd",
+                "karyawan"
+              ]
+            }
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "description": "Status akun.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "supervisor_id",
+            "in": "query",
+            "required": false,
+            "description": "Atasan langsung; 0 untuk tanpa atasan.",
             "schema": {
               "type": "integer",
               "minimum": 0
-            },
-            "in": "query"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Urutan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id",
+                "name",
+                "newest"
+              ],
+              "default": "id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
-        "description": "Khusus admin. Maksimum 100 per halaman."
+        "description": "Khusus admin. Cari nama, username, email, atau kode pegawai. supervisor_id=0 menampilkan akun tanpa atasan."
       },
       "post": {
         "tags": [
@@ -657,10 +718,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OfficeHoliday"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OfficeHoliday"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -670,8 +744,48 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
-        }
+        },
+        "description": "Hari libur kantor, urut tanggal.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "description": "Tahun.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Urutan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "date",
+                "newest"
+              ],
+              "default": "date"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
       }
     },
     "/api/v2/holidays/{date}": {
@@ -967,10 +1081,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Attendance"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Attendance"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -980,9 +1107,67 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
         },
-        "description": "Maksimum 366 entri terakhir."
+        "description": "Riwayat presensi sendiri, terbaru lebih dulu.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Tanggal kerja paling awal (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Tanggal kerja paling akhir (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "Mode kerja.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "wfo",
+                "wfh"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Urutan tanggal.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "default": "newest"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
       }
     },
     "/api/v2/attendance/check-in": {
@@ -1178,10 +1363,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Monitor"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Monitor"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/StateCounts"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total",
+                    "counts"
+                  ]
                 }
               }
             }
@@ -1208,9 +1410,50 @@
               "format": "date"
             },
             "in": "query"
+          },
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "missing: belum absen dan tanpa izin; late: terlambat; present: tepat waktu; leave: izin disetujui; attended: late atau present.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "missing",
+                "late",
+                "present",
+                "leave",
+                "attended"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "followup: belum absen, terlambat, izin, lalu hadir; late: menit terlambat terbanyak.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "followup",
+                "name",
+                "check_in",
+                "late"
+              ],
+              "default": "followup"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
-        "description": "Untuk admin atau HRD. Default tanggal hari ini di Jakarta."
+        "description": "Untuk admin atau HRD. Default tanggal hari ini di Jakarta. Cari nama karyawan atau atasan. total mengikuti filter state; counts selalu memuat semua status."
       }
     },
     "/api/v2/dashboard": {
@@ -1273,10 +1516,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SubmissionListItem"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SubmissionListItem"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1286,9 +1542,111 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
         },
-        "description": "Maksimum 500 entri. Admin dan HRD melihat seluruh pengajuan; pengguna lain melihat pengajuan miliknya dan yang ia ajukan untuk tim."
+        "description": "Admin dan HRD melihat seluruh pengajuan; pengguna lain melihat pengajuan miliknya dan yang ia ajukan untuk tim. scope=mine hanya milik sendiri, scope=filed hanya yang diajukan untuk orang lain. Cari nama karyawan, alasan, atau jenis izin.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "description": "Cakupan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "mine",
+                "filed"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Jenis pengajuan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "absence",
+                "overtime"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Tanggal kerja paling awal (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Tanggal kerja paling akhir (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "description": "Karyawan tertentu.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "newest dan oldest memakai waktu pengajuan; work_date memakai tanggal kerja terbaru.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest",
+                "work_date"
+              ],
+              "default": "newest"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1566,10 +1924,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EmployeeBalances"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmployeeBalances"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1597,9 +1968,32 @@
               "maximum": 9999
             },
             "in": "query"
+          },
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "remaining: sisa paling sedikit lebih dulu.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "remaining"
+              ],
+              "default": "name"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
-        "description": "Untuk admin atau HRD."
+        "description": "Untuk admin atau HRD. Sisa jatah cuti karyawan aktif."
       }
     },
     "/api/v2/recap": {
@@ -1751,10 +2145,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Report"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Report"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1774,15 +2181,47 @@
         },
         "parameters": [
           {
-            "name": "before",
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "year",
+            "in": "query",
             "required": false,
+            "description": "Tahun periode laporan.",
             "schema": {
-              "type": "integer"
-            },
-            "in": "query"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "description": "Akhir periode yang sama persis (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "description": "Awal periode yang sama persis (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
-        "description": "Untuk admin atau HRD. Maksimum 100 per halaman. Gunakan ID terakhir sebagai cursor."
+        "description": "Untuk admin atau HRD. Terbaru lebih dulu; cari judul. start_date dan end_date mencari laporan untuk satu periode."
       }
     },
     "/api/v2/reports/{id}": {
@@ -2087,17 +2526,30 @@
         ],
         "summary": "Pengajuan yang perlu saya setujui",
         "operationId": "getApprovals",
-        "description": "Pengajuan pending yang tahap berjalannya menunggu pengguna ini. HRD dan admin tanpa atasan juga melihat semua tahap hrd. Terlama lebih dulu, maksimum 500.",
+        "description": "Pengajuan pending yang tahap berjalannya menunggu pengguna ini. HRD dan admin tanpa atasan juga melihat semua tahap hrd. total adalah jumlah yang perlu diputuskan.",
         "responses": {
           "200": {
             "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PendingApproval"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PendingApproval"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
                 }
               }
             }
@@ -2107,8 +2559,50 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Jenis pengajuan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "absence",
+                "overtime"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Default terlama lebih dulu.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oldest",
+                "newest",
+                "work_date"
+              ],
+              "default": "oldest"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
       }
     },
     "/api/v2/team": {
@@ -2118,17 +2612,34 @@
         ],
         "summary": "Anggota tim langsung",
         "operationId": "getTeam",
-        "description": "Karyawan aktif yang atasan langsungnya adalah pengguna ini, beserta presensi dan izin hari ini. Dipakai untuk memilih user_id saat mengajukan lembur.",
+        "description": "Bawahan langsung yang aktif beserta presensi dan izin hari ini. Cari nama atau username untuk memilih user_id saat mengajukan lembur. total mengikuti filter state; counts selalu memuat semua status.",
         "responses": {
           "200": {
             "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TeamMember"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamMember"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/StateCounts"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total",
+                    "counts"
+                  ]
                 }
               }
             }
@@ -2138,8 +2649,52 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "missing: belum absen dan tanpa izin; late: terlambat; present: tepat waktu; leave: izin disetujui; attended: late atau present.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "missing",
+                "late",
+                "present",
+                "leave",
+                "attended"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "followup: belum absen, terlambat, izin, lalu hadir.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "followup"
+              ],
+              "default": "name"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
       }
     },
     "/api/v2/approvals/decided": {
@@ -2149,7 +2704,91 @@
         ],
         "summary": "Pengajuan yang sudah saya putuskan",
         "operationId": "getDecidedApprovals",
-        "description": "Tahap persetujuan yang diputuskan pengguna ini, terbaru lebih dulu, maksimum 200.",
+        "description": "Tahap persetujuan yang diputuskan pengguna ini, terbaru lebih dulu.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DecidedApproval"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Jumlah semua baris yang cocok dengan filter, bukan hanya halaman ini."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Query"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Jenis pengajuan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "absence",
+                "overtime"
+              ]
+            }
+          },
+          {
+            "name": "decision",
+            "in": "query",
+            "required": false,
+            "description": "Keputusan.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ]
+      }
+    },
+    "/api/v2/users/hierarchy": {
+      "get": {
+        "tags": [
+          "Pengguna"
+        ],
+        "summary": "Struktur atasan",
+        "operationId": "getUsersHierarchy",
+        "description": "Khusus admin. Semua akun aktif yang punya atasan atau anggota tim, untuk bagan struktur atasan.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2158,7 +2797,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/DecidedApproval"
+                    "$ref": "#/components/schemas/HierarchyNode"
                   }
                 }
               }
@@ -2166,6 +2805,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2447,6 +3089,15 @@
               "string",
               "null"
             ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "late",
+              "present",
+              "leave"
+            ]
           }
         },
         "required": [
@@ -2457,7 +3108,8 @@
           "mode",
           "absence",
           "late_minutes",
-          "supervisor_name"
+          "supervisor_name",
+          "state"
         ]
       },
       "Office": {
@@ -2605,6 +3257,9 @@
           },
           "generated_by": {
             "type": "integer"
+          },
+          "generated_by_name": {
+            "type": "string"
           }
         },
         "required": [
@@ -2613,7 +3268,8 @@
           "start_date",
           "end_date",
           "generated_at",
-          "generated_by"
+          "generated_by",
+          "generated_by_name"
         ]
       },
       "RecapDay": {
@@ -3064,13 +3720,21 @@
               },
               "submitted_by_name": {
                 "type": "string"
+              },
+              "absence_type_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Nama jenis izin; null untuk lembur."
               }
             },
             "required": [
               "step",
               "stage",
               "user_name",
-              "submitted_by_name"
+              "submitted_by_name",
+              "absence_type_name"
             ]
           }
         ]
@@ -3117,6 +3781,15 @@
           "reports": {
             "type": "integer",
             "description": "Jumlah anggota tim aktif di bawah anggota ini."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "late",
+              "present",
+              "leave"
+            ]
           }
         },
         "required": [
@@ -3128,7 +3801,8 @@
           "check_out",
           "late_minutes",
           "absence",
-          "reports"
+          "reports",
+          "state"
         ]
       },
       "SubmissionListItem": {
@@ -3144,11 +3818,19 @@
               },
               "submitted_by_name": {
                 "type": "string"
+              },
+              "absence_type_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Nama jenis izin; null untuk lembur."
               }
             },
             "required": [
               "user_name",
-              "submitted_by_name"
+              "submitted_by_name",
+              "absence_type_name"
             ]
           }
         ]
@@ -3190,6 +3872,13 @@
               },
               "submitted_by_name": {
                 "type": "string"
+              },
+              "absence_type_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Nama jenis izin; null untuk lembur."
               }
             },
             "required": [
@@ -3198,7 +3887,8 @@
               "decision",
               "decided_at",
               "user_name",
-              "submitted_by_name"
+              "submitted_by_name",
+              "absence_type_name"
             ]
           }
         ]
@@ -3223,6 +3913,96 @@
               "supervisor_name"
             ]
           }
+        ]
+      },
+      "StateCounts": {
+        "type": "object",
+        "description": "Jumlah per status dengan pencarian yang sama, untuk angka pada tombol filter.",
+        "properties": {
+          "everyone": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "integer"
+          },
+          "late": {
+            "type": "integer"
+          },
+          "present": {
+            "type": "integer"
+          },
+          "leave": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "everyone",
+          "missing",
+          "late",
+          "present",
+          "leave"
+        ]
+      },
+      "UserListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Profile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "supervisor_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "device_bound": {
+                "type": "boolean",
+                "description": "Akun sudah terikat ke satu perangkat."
+              },
+              "reports": {
+                "type": "integer",
+                "description": "Jumlah anggota tim aktif."
+              }
+            },
+            "required": [
+              "supervisor_name",
+              "device_bound",
+              "reports"
+            ]
+          }
+        ]
+      },
+      "HierarchyNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "hrd",
+              "karyawan"
+            ]
+          },
+          "supervisor_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "supervisor_id"
         ]
       }
     },
@@ -3325,6 +4105,41 @@
               "$ref": "#/components/schemas/Error"
             }
           }
+        }
+      }
+    },
+    "parameters": {
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Jumlah baris per halaman, 1 sampai 100.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "required": false,
+        "description": "Jumlah baris yang dilewati.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "Query": {
+        "name": "q",
+        "in": "query",
+        "required": false,
+        "description": "Cari teks tanpa membedakan huruf besar dan kecil. Tanda % dan _ dibaca sebagai teks biasa.",
+        "schema": {
+          "type": "string",
+          "maxLength": 100
         }
       }
     }

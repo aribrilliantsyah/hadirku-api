@@ -17,8 +17,24 @@ VALUES(sqlc.arg(username),sqlc.arg(name),sqlc.arg(role),sqlc.arg(email),sqlc.arg
 SELECT EXISTS(SELECT 1 FROM users WHERE username=$1);
 -- name: CreateUser :one
 INSERT INTO users(username,name,role,email,password_hash,can_wfh,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id;
+-- supervisor=0 lists people without a supervisor.
 -- name: ListUsers :many
-SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users ORDER BY id LIMIT 100 OFFSET sqlc.arg(skip)::int;
+SELECT u.id,u.username,u.name,u.email,u.role,u.can_wfh,u.active,u.device_required,u.user_code,u.phone,u.address,u.description,u.started_work_at,u.profile_picture,u.supervisor_id,
+ s.name AS supervisor_name,(u.device_id IS NOT NULL)::bool AS device_bound,(SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports
+FROM users u LEFT JOIN users s ON s.id=u.supervisor_id
+WHERE (sqlc.narg(active)::bool IS NULL OR u.active=sqlc.narg(active)) AND (sqlc.narg(role)::text IS NULL OR u.role=sqlc.narg(role))
+ AND (sqlc.narg(supervisor)::bigint IS NULL OR (sqlc.narg(supervisor)=0 AND u.supervisor_id IS NULL) OR u.supervisor_id=sqlc.narg(supervisor))
+ AND (sqlc.narg(q)::text IS NULL OR u.name ILIKE sqlc.narg(q) OR u.username ILIKE sqlc.narg(q) OR u.email ILIKE sqlc.narg(q) OR u.user_code ILIKE sqlc.narg(q))
+ORDER BY CASE WHEN sqlc.arg(sort)::text='name' THEN lower(u.name) END, CASE WHEN sqlc.arg(sort)::text='newest' THEN u.id END DESC, u.id
+LIMIT sqlc.arg(lim) OFFSET sqlc.arg(off);
+-- name: CountUsers :one
+SELECT count(*) FROM users u
+WHERE (sqlc.narg(active)::bool IS NULL OR u.active=sqlc.narg(active)) AND (sqlc.narg(role)::text IS NULL OR u.role=sqlc.narg(role))
+ AND (sqlc.narg(supervisor)::bigint IS NULL OR (sqlc.narg(supervisor)=0 AND u.supervisor_id IS NULL) OR u.supervisor_id=sqlc.narg(supervisor))
+ AND (sqlc.narg(q)::text IS NULL OR u.name ILIKE sqlc.narg(q) OR u.username ILIKE sqlc.narg(q) OR u.email ILIKE sqlc.narg(q) OR u.user_code ILIKE sqlc.narg(q));
+-- The whole active hierarchy in one call (id, name, role, supervisor), for the org chart and pickers.
+-- name: Hierarchy :many
+SELECT id,name,role,supervisor_id FROM users WHERE active AND (supervisor_id IS NOT NULL OR EXISTS(SELECT 1 FROM users r WHERE r.supervisor_id=users.id AND r.active)) ORDER BY lower(name),id;
 -- name: Profile :one
 SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users WHERE id=$1;
 -- name: SupervisorName :one

@@ -7,7 +7,14 @@ SELECT u.* FROM uploads u WHERE u.id=sqlc.arg(id) AND (
 -- name: SaveReport :one
 INSERT INTO reports(title,start_date,end_date,generated_by,details) VALUES ($1,$2,$3,$4,$5) RETURNING id;
 -- name: ListReports :many
-SELECT id,title,start_date,end_date,generated_at,generated_by FROM reports WHERE id < $1 ORDER BY id DESC LIMIT 100;
+SELECT r.id,r.title,r.start_date,r.end_date,r.generated_at,r.generated_by,u.name AS generated_by_name FROM reports r JOIN users u ON u.id=r.generated_by
+WHERE (sqlc.narg(q)::text IS NULL OR r.title ILIKE sqlc.narg(q)) AND (sqlc.narg(year)::int IS NULL OR extract(year FROM r.start_date)=sqlc.narg(year) OR extract(year FROM r.end_date)=sqlc.narg(year))
+ AND (sqlc.narg(start_date)::date IS NULL OR r.start_date=sqlc.narg(start_date)) AND (sqlc.narg(end_date)::date IS NULL OR r.end_date=sqlc.narg(end_date))
+ORDER BY r.id DESC LIMIT sqlc.arg(lim) OFFSET sqlc.arg(off);
+-- name: CountReports :one
+SELECT count(*) FROM reports r
+WHERE (sqlc.narg(q)::text IS NULL OR r.title ILIKE sqlc.narg(q)) AND (sqlc.narg(year)::int IS NULL OR extract(year FROM r.start_date)=sqlc.narg(year) OR extract(year FROM r.end_date)=sqlc.narg(year))
+ AND (sqlc.narg(start_date)::date IS NULL OR r.start_date=sqlc.narg(start_date)) AND (sqlc.narg(end_date)::date IS NULL OR r.end_date=sqlc.narg(end_date));
 -- name: ReadReport :one
 SELECT * FROM reports WHERE id=$1;
 -- name: Recap :many
