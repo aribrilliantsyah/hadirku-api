@@ -55,7 +55,7 @@ func (q *Queries) ConsumeReset(ctx context.Context, digest []byte) (int64, error
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users(username,name,role,email,password_hash,can_wfh,device_required,user_code,phone,address,description,started_work_at,profile_picture) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id
+INSERT INTO users(username,name,role,email,password_hash,can_wfh,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id
 `
 
 type CreateUserParams struct {
@@ -72,6 +72,7 @@ type CreateUserParams struct {
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, error) {
@@ -89,6 +90,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, 
 		arg.Description,
 		arg.StartedWorkAt,
 		arg.ProfilePicture,
+		arg.SupervisorID,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -173,7 +175,7 @@ func (q *Queries) IssueReset(ctx context.Context, arg IssueResetParams) (int64, 
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture FROM users ORDER BY id LIMIT 100 OFFSET $1::int
+SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users ORDER BY id LIMIT 100 OFFSET $1::int
 `
 
 type ListUsersRow struct {
@@ -191,6 +193,7 @@ type ListUsersRow struct {
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }
 
 func (q *Queries) ListUsers(ctx context.Context, skip int32) ([]ListUsersRow, error) {
@@ -217,6 +220,7 @@ func (q *Queries) ListUsers(ctx context.Context, skip int32) ([]ListUsersRow, er
 			&i.Description,
 			&i.StartedWorkAt,
 			&i.ProfilePicture,
+			&i.SupervisorID,
 		); err != nil {
 			return nil, err
 		}
@@ -239,8 +243,17 @@ func (q *Queries) LockHash(ctx context.Context, id int64) (string, error) {
 	return password_hash, err
 }
 
+const lockHierarchy = `-- name: LockHierarchy :exec
+SELECT pg_advisory_xact_lock(7243001)
+`
+
+func (q *Queries) LockHierarchy(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockHierarchy)
+	return err
+}
+
 const loginUser = `-- name: LoginUser :one
-SELECT id, username, name, role, email, password_hash, active, can_wfh, device_required, device_id, user_code, phone, address, description, started_work_at, profile_picture FROM users WHERE username=$1 AND active FOR UPDATE
+SELECT id, username, name, role, email, password_hash, active, can_wfh, device_required, device_id, user_code, phone, address, description, started_work_at, profile_picture, supervisor_id FROM users WHERE username=$1 AND active FOR UPDATE
 `
 
 func (q *Queries) LoginUser(ctx context.Context, username string) (User, error) {
@@ -263,6 +276,7 @@ func (q *Queries) LoginUser(ctx context.Context, username string) (User, error) 
 		&i.Description,
 		&i.StartedWorkAt,
 		&i.ProfilePicture,
+		&i.SupervisorID,
 	)
 	return i, err
 }
@@ -291,7 +305,7 @@ func (q *Queries) NewSession(ctx context.Context, arg NewSessionParams) error {
 }
 
 const profile = `-- name: Profile :one
-SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture FROM users WHERE id=$1
+SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users WHERE id=$1
 `
 
 type ProfileRow struct {
@@ -309,6 +323,7 @@ type ProfileRow struct {
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }
 
 func (q *Queries) Profile(ctx context.Context, id int64) (ProfileRow, error) {
@@ -329,6 +344,7 @@ func (q *Queries) Profile(ctx context.Context, id int64) (ProfileRow, error) {
 		&i.Description,
 		&i.StartedWorkAt,
 		&i.ProfilePicture,
+		&i.SupervisorID,
 	)
 	return i, err
 }
@@ -415,8 +431,43 @@ func (q *Queries) SeedUser(ctx context.Context, arg SeedUserParams) error {
 	return err
 }
 
+const setSupervisorByUsername = `-- name: SetSupervisorByUsername :exec
+UPDATE users u SET supervisor_id=s.id FROM users s WHERE u.username=$1 AND s.username=$2 AND u.supervisor_id IS NULL
+`
+
+type SetSupervisorByUsernameParams struct {
+	Username   string `json:"username"`
+	Supervisor string `json:"supervisor"`
+}
+
+func (q *Queries) SetSupervisorByUsername(ctx context.Context, arg SetSupervisorByUsernameParams) error {
+	_, err := q.db.Exec(ctx, setSupervisorByUsername, arg.Username, arg.Supervisor)
+	return err
+}
+
+const supervisorAllowed = `-- name: SupervisorAllowed :one
+WITH RECURSIVE up(id, depth) AS (
+ SELECT u.id, 1 FROM users u WHERE u.id=$2::bigint AND u.active
+ UNION ALL
+ SELECT u.supervisor_id, up.depth+1 FROM up JOIN users u ON u.id=up.id WHERE u.supervisor_id IS NOT NULL AND up.depth<32
+)
+SELECT EXISTS(SELECT 1 FROM up) AND NOT EXISTS(SELECT 1 FROM up WHERE id=$1::bigint)::bool AS allowed
+`
+
+type SupervisorAllowedParams struct {
+	UserID     int64 `json:"user_id"`
+	Supervisor int64 `json:"supervisor"`
+}
+
+func (q *Queries) SupervisorAllowed(ctx context.Context, arg SupervisorAllowedParams) (pgtype.Bool, error) {
+	row := q.db.QueryRow(ctx, supervisorAllowed, arg.UserID, arg.Supervisor)
+	var allowed pgtype.Bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
 const updateUser = `-- name: UpdateUser :execrows
-UPDATE users SET name=$2,email=$3,role=$4,can_wfh=$5,active=$6,device_required=$7,user_code=$8,phone=$9,address=$10,description=$11,started_work_at=$12,profile_picture=$13 WHERE id=$1
+UPDATE users SET name=$2,email=$3,role=$4,can_wfh=$5,active=$6,device_required=$7,user_code=$8,phone=$9,address=$10,description=$11,started_work_at=$12,profile_picture=$13,supervisor_id=$14 WHERE id=$1
 `
 
 type UpdateUserParams struct {
@@ -433,6 +484,7 @@ type UpdateUserParams struct {
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (int64, error) {
@@ -450,6 +502,7 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (int64, 
 		arg.Description,
 		arg.StartedWorkAt,
 		arg.ProfilePicture,
+		arg.SupervisorID,
 	)
 	if err != nil {
 		return 0, err

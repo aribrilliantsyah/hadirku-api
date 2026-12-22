@@ -74,6 +74,17 @@ type Submission struct {
 	OvertimeStart pgtype.Timestamptz `json:"overtime_start"`
 	OvertimeEnd   pgtype.Timestamptz `json:"overtime_end"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	SubmittedBy   int64              `json:"submitted_by"`
+}
+
+type SubmissionApproval struct {
+	SubmissionID int64              `json:"submission_id"`
+	Step         int16              `json:"step"`
+	Stage        string             `json:"stage"`
+	ApproverID   pgtype.Int8        `json:"approver_id"`
+	Status       string             `json:"status"`
+	DecidedBy    pgtype.Int8        `json:"decided_by"`
+	DecidedAt    pgtype.Timestamptz `json:"decided_at"`
 }
 
 type User struct {
@@ -92,4 +103,5 @@ type User struct {
 	Address        string      `json:"address"`
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }

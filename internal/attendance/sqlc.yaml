@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: ["../../migrations/00001_accounts.sql","../../migrations/00002_attendance.sql"]
+    schema: ["../../migrations/00001_accounts.sql","../../migrations/00002_attendance.sql","../../migrations/00005_hierarchy.sql"]
     queries: query.sql
     gen:
       go:

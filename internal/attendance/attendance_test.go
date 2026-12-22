@@ -42,7 +42,7 @@ func TestWorkdayAndApproval(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer pool.Close()
-	for _, name := range []string{"00001_accounts.sql", "00002_attendance.sql"} {
+	for _, name := range []string{"00001_accounts.sql", "00002_attendance.sql", "00005_hierarchy.sql"} {
 		raw, e := migrations.Files.ReadFile(name)
 		if e != nil {
 			t.Fatal(e)

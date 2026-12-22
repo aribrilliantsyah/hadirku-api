@@ -11,6 +11,59 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addApproval = `-- name: AddApproval :exec
+INSERT INTO submission_approvals(submission_id,step,stage,approver_id) VALUES($1,$2,$3,$4)
+`
+
+type AddApprovalParams struct {
+	SubmissionID int64       `json:"submission_id"`
+	Step         int16       `json:"step"`
+	Stage        string      `json:"stage"`
+	ApproverID   pgtype.Int8 `json:"approver_id"`
+}
+
+func (q *Queries) AddApproval(ctx context.Context, arg AddApprovalParams) error {
+	_, err := q.db.Exec(ctx, addApproval,
+		arg.SubmissionID,
+		arg.Step,
+		arg.Stage,
+		arg.ApproverID,
+	)
+	return err
+}
+
+const approvals = `-- name: Approvals :many
+SELECT submission_id, step, stage, approver_id, status, decided_by, decided_at FROM submission_approvals WHERE submission_id=$1 ORDER BY step
+`
+
+func (q *Queries) Approvals(ctx context.Context, submissionID int64) ([]SubmissionApproval, error) {
+	rows, err := q.db.Query(ctx, approvals, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubmissionApproval{}
+	for rows.Next() {
+		var i SubmissionApproval
+		if err := rows.Scan(
+			&i.SubmissionID,
+			&i.Step,
+			&i.Stage,
+			&i.ApproverID,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecidedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const balance = `-- name: Balance :one
 SELECT greatest(0, annual_leave-(SELECT count(*) FROM submissions WHERE user_id=$1 AND status='approved' AND cut_leave AND extract(year FROM work_date)=$2::int))::int AS remaining FROM office_config WHERE id=1
 `
@@ -118,6 +171,25 @@ func (q *Queries) CreateType(ctx context.Context, arg CreateTypeParams) (Absence
 	return i, err
 }
 
+const currentApproval = `-- name: CurrentApproval :one
+SELECT submission_id, step, stage, approver_id, status, decided_by, decided_at FROM submission_approvals WHERE submission_id=$1 AND status='pending' ORDER BY step LIMIT 1 FOR UPDATE
+`
+
+func (q *Queries) CurrentApproval(ctx context.Context, submissionID int64) (SubmissionApproval, error) {
+	row := q.db.QueryRow(ctx, currentApproval, submissionID)
+	var i SubmissionApproval
+	err := row.Scan(
+		&i.SubmissionID,
+		&i.Step,
+		&i.Stage,
+		&i.ApproverID,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
 const dashboard = `-- name: Dashboard :one
 SELECT count(*) FILTER(WHERE kind='absence') AS absence_days,count(*) FILTER(WHERE kind='overtime') AS overtime_days
 FROM submissions WHERE user_id=$1 AND status='approved' AND extract(year FROM work_date)=$2::int
@@ -141,7 +213,7 @@ func (q *Queries) Dashboard(ctx context.Context, arg DashboardParams) (Dashboard
 }
 
 const decide = `-- name: Decide :one
-UPDATE submissions SET status=$2,reviewed_by=$3::bigint,reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at
+UPDATE submissions SET status=$2,reviewed_by=$3::bigint,reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by
 `
 
 type DecideParams struct {
@@ -168,8 +240,30 @@ func (q *Queries) Decide(ctx context.Context, arg DecideParams) (Submission, err
 		&i.OvertimeStart,
 		&i.OvertimeEnd,
 		&i.CreatedAt,
+		&i.SubmittedBy,
 	)
 	return i, err
+}
+
+const decideApproval = `-- name: DecideApproval :exec
+UPDATE submission_approvals SET status=$3,decided_by=$4::bigint,decided_at=now() WHERE submission_id=$1 AND step=$2 AND status='pending'
+`
+
+type DecideApprovalParams struct {
+	SubmissionID int64  `json:"submission_id"`
+	Step         int16  `json:"step"`
+	Status       string `json:"status"`
+	Actor        int64  `json:"actor"`
+}
+
+func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) error {
+	_, err := q.db.Exec(ctx, decideApproval,
+		arg.SubmissionID,
+		arg.Step,
+		arg.Status,
+		arg.Actor,
+	)
+	return err
 }
 
 const deleteHoliday = `-- name: DeleteHoliday :execrows
@@ -217,7 +311,7 @@ func (q *Queries) EmployeeBalances(ctx context.Context, year int32) ([]EmployeeB
 }
 
 const endOvertime = `-- name: EndOvertime :one
-UPDATE submissions SET overtime_end=now() WHERE id=$1 AND user_id=$2 AND kind='overtime' AND overtime_start IS NOT NULL AND overtime_end IS NULL RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at
+UPDATE submissions SET overtime_end=now() WHERE id=$1 AND user_id=$2 AND kind='overtime' AND overtime_start IS NOT NULL AND overtime_end IS NULL RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by
 `
 
 type EndOvertimeParams struct {
@@ -243,12 +337,13 @@ func (q *Queries) EndOvertime(ctx context.Context, arg EndOvertimeParams) (Submi
 		&i.OvertimeStart,
 		&i.OvertimeEnd,
 		&i.CreatedAt,
+		&i.SubmittedBy,
 	)
 	return i, err
 }
 
 const getRequest = `-- name: GetRequest :one
-SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at FROM submissions WHERE id=$1
+SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by FROM submissions WHERE id=$1 FOR UPDATE
 `
 
 func (q *Queries) GetRequest(ctx context.Context, id int64) (Submission, error) {
@@ -269,6 +364,34 @@ func (q *Queries) GetRequest(ctx context.Context, id int64) (Submission, error) 
 		&i.OvertimeStart,
 		&i.OvertimeEnd,
 		&i.CreatedAt,
+		&i.SubmittedBy,
+	)
+	return i, err
+}
+
+const getSubmission = `-- name: GetSubmission :one
+SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by FROM submissions WHERE id=$1
+`
+
+func (q *Queries) GetSubmission(ctx context.Context, id int64) (Submission, error) {
+	row := q.db.QueryRow(ctx, getSubmission, id)
+	var i Submission
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.WorkDate,
+		&i.Status,
+		&i.AbsenceTypeID,
+		&i.Reason,
+		&i.Attachment,
+		&i.CutLeave,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.OvertimeStart,
+		&i.OvertimeEnd,
+		&i.CreatedAt,
+		&i.SubmittedBy,
 	)
 	return i, err
 }
@@ -284,6 +407,17 @@ type HasAttendanceParams struct {
 
 func (q *Queries) HasAttendance(ctx context.Context, arg HasAttendanceParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasAttendance, arg.UserID, arg.WorkDate)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const hasReports = `-- name: HasReports :one
+SELECT EXISTS(SELECT 1 FROM users WHERE supervisor_id=$1 AND active)::bool
+`
+
+func (q *Queries) HasReports(ctx context.Context, supervisorID pgtype.Int8) (bool, error) {
+	row := q.db.QueryRow(ctx, hasReports, supervisorID)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -425,8 +559,79 @@ func (q *Queries) Office(ctx context.Context) (OfficeConfig, error) {
 	return i, err
 }
 
+const pendingApprovals = `-- name: PendingApprovals :many
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage FROM submissions s JOIN LATERAL (
+ SELECT step,stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
+) a ON true
+WHERE s.status='pending' AND (a.approver_id=$1::bigint OR (a.stage='hrd' AND $2::bool AND EXISTS(SELECT 1 FROM users u WHERE u.id=$1::bigint AND u.supervisor_id IS NULL)))
+ORDER BY s.created_at, s.id LIMIT 500
+`
+
+type PendingApprovalsParams struct {
+	Uid     int64 `json:"uid"`
+	Manager bool  `json:"manager"`
+}
+
+type PendingApprovalsRow struct {
+	ID            int64              `json:"id"`
+	UserID        int64              `json:"user_id"`
+	Kind          string             `json:"kind"`
+	WorkDate      pgtype.Date        `json:"work_date"`
+	Status        string             `json:"status"`
+	AbsenceTypeID pgtype.Int8        `json:"absence_type_id"`
+	Reason        string             `json:"reason"`
+	Attachment    string             `json:"attachment"`
+	CutLeave      bool               `json:"cut_leave"`
+	ReviewedBy    pgtype.Int8        `json:"reviewed_by"`
+	ReviewedAt    pgtype.Timestamptz `json:"reviewed_at"`
+	OvertimeStart pgtype.Timestamptz `json:"overtime_start"`
+	OvertimeEnd   pgtype.Timestamptz `json:"overtime_end"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	SubmittedBy   int64              `json:"submitted_by"`
+	Step          int16              `json:"step"`
+	Stage         string             `json:"stage"`
+}
+
+func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsParams) ([]PendingApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, pendingApprovals, arg.Uid, arg.Manager)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PendingApprovalsRow{}
+	for rows.Next() {
+		var i PendingApprovalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Kind,
+			&i.WorkDate,
+			&i.Status,
+			&i.AbsenceTypeID,
+			&i.Reason,
+			&i.Attachment,
+			&i.CutLeave,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.OvertimeStart,
+			&i.OvertimeEnd,
+			&i.CreatedAt,
+			&i.SubmittedBy,
+			&i.Step,
+			&i.Stage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requests = `-- name: Requests :many
-SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at FROM submissions WHERE user_id=$1 OR $2::bool ORDER BY id DESC LIMIT 500
+SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by FROM submissions WHERE user_id=$1 OR submitted_by=$1 OR $2::bool ORDER BY id DESC LIMIT 500
 `
 
 type RequestsParams struct {
@@ -458,6 +663,7 @@ func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]Submissio
 			&i.OvertimeStart,
 			&i.OvertimeEnd,
 			&i.CreatedAt,
+			&i.SubmittedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -547,7 +753,7 @@ func (q *Queries) SetOffice(ctx context.Context, arg SetOfficeParams) (OfficeCon
 const startOvertime = `-- name: StartOvertime :one
 UPDATE submissions s SET overtime_start=now() WHERE s.user_id=$1 AND s.kind='overtime' AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.status='approved' AND s.overtime_start IS NULL
 AND (EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=s.user_id AND a.work_date=s.work_date AND a.check_out IS NOT NULL)
- OR ((extract(isodow FROM now() AT TIME ZONE 'Asia/Jakarta') IN (6,7) OR EXISTS(SELECT 1 FROM office_holidays h WHERE h.work_date=s.work_date)) AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=s.user_id AND a.work_date=s.work_date))) RETURNING s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at
+ OR ((extract(isodow FROM now() AT TIME ZONE 'Asia/Jakarta') IN (6,7) OR EXISTS(SELECT 1 FROM office_holidays h WHERE h.work_date=s.work_date)) AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=s.user_id AND a.work_date=s.work_date))) RETURNING s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by
 `
 
 func (q *Queries) StartOvertime(ctx context.Context, userID int64) (Submission, error) {
@@ -568,19 +774,21 @@ func (q *Queries) StartOvertime(ctx context.Context, userID int64) (Submission, 
 		&i.OvertimeStart,
 		&i.OvertimeEnd,
 		&i.CreatedAt,
+		&i.SubmittedBy,
 	)
 	return i, err
 }
 
 const submit = `-- name: Submit :one
-INSERT INTO submissions(user_id,kind,work_date,reason,attachment,absence_type_id,cut_leave)
-SELECT $1,$2,$3::text::date,$4,$5,t.id,coalesce(t.cut_annual_leave,false)
-FROM (SELECT 1) x LEFT JOIN absence_types t ON t.id=$6::bigint AND t.active
-WHERE ($2::text='overtime' OR t.id IS NOT NULL) RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at
+INSERT INTO submissions(user_id,submitted_by,kind,work_date,reason,attachment,absence_type_id,cut_leave)
+SELECT $1,$2,$3,$4::text::date,$5,$6,t.id,coalesce(t.cut_annual_leave,false)
+FROM (SELECT 1) x LEFT JOIN absence_types t ON t.id=$7::bigint AND t.active
+WHERE ($3::text='overtime' OR t.id IS NOT NULL) RETURNING id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by
 `
 
 type SubmitParams struct {
 	Uid        int64  `json:"uid"`
+	Submitter  int64  `json:"submitter"`
 	Kind       string `json:"kind"`
 	Day        string `json:"day"`
 	Reason     string `json:"reason"`
@@ -591,6 +799,7 @@ type SubmitParams struct {
 func (q *Queries) Submit(ctx context.Context, arg SubmitParams) (Submission, error) {
 	row := q.db.QueryRow(ctx, submit,
 		arg.Uid,
+		arg.Submitter,
 		arg.Kind,
 		arg.Day,
 		arg.Reason,
@@ -613,8 +822,90 @@ func (q *Queries) Submit(ctx context.Context, arg SubmitParams) (Submission, err
 		&i.OvertimeStart,
 		&i.OvertimeEnd,
 		&i.CreatedAt,
+		&i.SubmittedBy,
 	)
 	return i, err
+}
+
+const supervisor = `-- name: Supervisor :one
+SELECT supervisor_id FROM users WHERE id=$1 AND active
+`
+
+func (q *Queries) Supervisor(ctx context.Context, id int64) (pgtype.Int8, error) {
+	row := q.db.QueryRow(ctx, supervisor, id)
+	var supervisor_id pgtype.Int8
+	err := row.Scan(&supervisor_id)
+	return supervisor_id, err
+}
+
+const supervisorChain = `-- name: SupervisorChain :many
+WITH RECURSIVE chain(id, depth) AS (
+ SELECT u.supervisor_id, 1 FROM users u WHERE u.id=$1 AND u.supervisor_id IS NOT NULL
+ UNION ALL
+ SELECT u.supervisor_id, c.depth+1 FROM chain c JOIN users u ON u.id=c.id WHERE u.supervisor_id IS NOT NULL AND c.depth<32
+)
+SELECT c.id::bigint AS id,u.role FROM chain c JOIN users u ON u.id=c.id WHERE u.active ORDER BY c.depth
+`
+
+type SupervisorChainRow struct {
+	ID   int64  `json:"id"`
+	Role string `json:"role"`
+}
+
+func (q *Queries) SupervisorChain(ctx context.Context, id int64) ([]SupervisorChainRow, error) {
+	rows, err := q.db.Query(ctx, supervisorChain, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SupervisorChainRow{}
+	for rows.Next() {
+		var i SupervisorChainRow
+		if err := rows.Scan(&i.ID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const team = `-- name: Team :many
+SELECT id,username,name,role FROM users WHERE supervisor_id=$1 AND active ORDER BY name,id
+`
+
+type TeamRow struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+}
+
+func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow, error) {
+	rows, err := q.db.Query(ctx, team, supervisorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TeamRow{}
+	for rows.Next() {
+		var i TeamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Name,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const today = `-- name: Today :one
@@ -641,7 +932,7 @@ func (q *Queries) Today(ctx context.Context, userID int64) (Attendance, error) {
 }
 
 const todayRequests = `-- name: TodayRequests :many
-SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at FROM submissions WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date ORDER BY id
+SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by FROM submissions WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date ORDER BY id
 `
 
 func (q *Queries) TodayRequests(ctx context.Context, userID int64) ([]Submission, error) {
@@ -668,6 +959,7 @@ func (q *Queries) TodayRequests(ctx context.Context, userID int64) ([]Submission
 			&i.OvertimeStart,
 			&i.OvertimeEnd,
 			&i.CreatedAt,
+			&i.SubmittedBy,
 		); err != nil {
 			return nil, err
 		}

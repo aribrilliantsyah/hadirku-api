@@ -82,11 +82,11 @@ func TestBootstrapAndLogin(t *testing.T) {
 	request("POST", "/auth/login", `{"username":"admin","password":"incorrect"}`, "", 401)
 	adminToken := login("admin")
 	var employeeID int64
-	if err := pool.QueryRow(ctx, "SELECT id FROM users WHERE username='demo05'").Scan(&employeeID); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT id FROM users WHERE username='demo11'").Scan(&employeeID); err != nil {
 		t.Fatal(err)
 	}
 	request("PUT", fmt.Sprintf("/users/%d/password", employeeID), `{"new_password":"sample-integration-password"}`, adminToken, 204)
-	employeeToken := login("demo05")
+	employeeToken := login("demo11")
 	request("GET", "/users", "", employeeToken, 403)
 	request("GET", "/office", "", "", 401)
 	location := `{"latitude":0,"longitude":0,"mode":"wfo"}`
@@ -115,5 +115,91 @@ func TestBootstrapAndLogin(t *testing.T) {
 	request("GET", export, "", employeeToken, 403)
 	if bytes := request("GET", export, "", adminToken, 200); !strings.HasPrefix(string(bytes), "PK") {
 		t.Fatal("invalid XLSX signature")
+	}
+
+	// Seeded hierarchy: demo04 (HRD, top) <- demo05 <- demo06 <- demo07, and demo06 <- demo08.
+	ids := map[string]int64{}
+	tokens := map[string]string{}
+	for _, name := range []string{"demo04", "demo05", "demo06", "demo07", "demo08"} {
+		var id int64
+		if err := pool.QueryRow(ctx, "SELECT id FROM users WHERE username=$1", name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+		request("PUT", fmt.Sprintf("/users/%d/password", id), `{"new_password":"sample-integration-password"}`, adminToken, 204)
+		tokens[name] = login(name)
+	}
+	submit := func(token, body string, status int) int64 {
+		t.Helper()
+		var s struct {
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+		}
+		if raw := request("POST", "/submissions", body, token, status); status == 201 {
+			if err := json.Unmarshal(raw, &s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s.ID
+	}
+	decide := func(id int64, token, status string, want int) {
+		t.Helper()
+		request("POST", fmt.Sprintf("/submissions/%d/decision", id), fmt.Sprintf(`{"status":%q}`, status), token, want)
+	}
+	state := func(id int64) string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(ctx, "SELECT status FROM submissions WHERE id=$1", id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	overtime := func(user string) string {
+		return fmt.Sprintf(`{"kind":"overtime","work_date":"2029-03-01","reason":"Tutup buku","user_id":%d}`, ids[user])
+	}
+	// Overtime for someone with a supervisor comes from the direct supervisor only.
+	submit(tokens["demo07"], `{"kind":"overtime","work_date":"2029-03-01","reason":"Tutup buku"}`, 403)
+	submit(tokens["demo05"], overtime("demo07"), 403)
+	submit(tokens["demo08"], overtime("demo07"), 403)
+	submit(tokens["demo06"], `{"kind":"absence","work_date":"2029-03-01","reason":"Sakit","absence_type_id":1,"user_id":`+fmt.Sprint(ids["demo07"])+`}`, 403)
+	ot := submit(tokens["demo06"], overtime("demo07"), 201)
+	// The submitting supervisor's own level is skipped; demo05 then HRD demo04 decide in order.
+	decide(ot, tokens["demo04"], "approved", 403)
+	decide(ot, tokens["demo06"], "approved", 403)
+	decide(ot, tokens["demo05"], "approved", 200)
+	if state(ot) != "pending" {
+		t.Fatal("overtime approved before HRD")
+	}
+	decide(ot, tokens["demo05"], "approved", 403)
+	if raw := request("GET", "/approvals", "", tokens["demo04"], 200); !strings.Contains(string(raw), fmt.Sprintf(`"id":%d`, ot)) {
+		t.Fatalf("HRD queue misses request: %s", raw)
+	}
+	decide(ot, tokens["demo04"], "approved", 200)
+	if state(ot) != "approved" {
+		t.Fatal("overtime not approved after the last step")
+	}
+	// Leave is self-service and climbs the whole chain; a rejection anywhere ends it.
+	leave := submit(tokens["demo07"], `{"kind":"absence","work_date":"2029-03-02","reason":"Keluarga","absence_type_id":3}`, 201)
+	decide(leave, tokens["demo05"], "approved", 403)
+	decide(leave, tokens["demo06"], "approved", 200)
+	decide(leave, tokens["demo05"], "rejected", 200)
+	if state(leave) != "rejected" {
+		t.Fatal("rejection did not close the request")
+	}
+	// A supervisor files their own overtime; demo05 reports to HRD demo04, which is the last step.
+	own := submit(tokens["demo06"], `{"kind":"overtime","work_date":"2029-03-03","reason":"Migrasi"}`, 201)
+	decide(own, tokens["demo04"], "approved", 403)
+	decide(own, tokens["demo05"], "approved", 200)
+	decide(own, tokens["demo04"], "approved", 200)
+	// Top HRD approves their own leave; HRD under a supervisor would wait for that supervisor.
+	top := submit(tokens["demo04"], `{"kind":"absence","work_date":"2029-03-04","reason":"Keluarga","absence_type_id":3}`, 201)
+	decide(top, tokens["demo04"], "approved", 200)
+	if state(top) != "approved" {
+		t.Fatal("top HRD could not approve own request")
+	}
+	// A cycle in the hierarchy is refused.
+	request("PUT", fmt.Sprintf("/users/%d", ids["demo04"]), fmt.Sprintf(`{"name":"Pengguna Demo 04","role":"hrd","email":"demo04@example.org","active":true,"supervisor_id":%d}`, ids["demo07"]), adminToken, 422)
+	if raw := request("GET", "/team", "", tokens["demo06"], 200); !strings.Contains(string(raw), "demo07") || !strings.Contains(string(raw), "demo08") {
+		t.Fatalf("team of demo06: %s", raw)
 	}
 }

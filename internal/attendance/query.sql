@@ -28,14 +28,16 @@ UPDATE attendance SET check_out=now(),checkout_latitude=sqlc.arg(lat)::float8,ch
 -- name: History :many
 SELECT * FROM attendance WHERE user_id=$1 ORDER BY work_date DESC LIMIT 366;
 -- name: Submit :one
-INSERT INTO submissions(user_id,kind,work_date,reason,attachment,absence_type_id,cut_leave)
-SELECT sqlc.arg(uid),sqlc.arg(kind),sqlc.arg(day)::text::date,sqlc.arg(reason),sqlc.arg(attachment),t.id,coalesce(t.cut_annual_leave,false)
+INSERT INTO submissions(user_id,submitted_by,kind,work_date,reason,attachment,absence_type_id,cut_leave)
+SELECT sqlc.arg(uid),sqlc.arg(submitter),sqlc.arg(kind),sqlc.arg(day)::text::date,sqlc.arg(reason),sqlc.arg(attachment),t.id,coalesce(t.cut_annual_leave,false)
 FROM (SELECT 1) x LEFT JOIN absence_types t ON t.id=sqlc.arg(type_id)::bigint AND t.active
 WHERE (sqlc.arg(kind)::text='overtime' OR t.id IS NOT NULL) RETURNING *;
 -- name: Requests :many
-SELECT * FROM submissions WHERE user_id=$1 OR sqlc.arg(all_users)::bool ORDER BY id DESC LIMIT 500;
--- name: GetRequest :one
+SELECT * FROM submissions WHERE user_id=$1 OR submitted_by=$1 OR sqlc.arg(all_users)::bool ORDER BY id DESC LIMIT 500;
+-- name: GetSubmission :one
 SELECT * FROM submissions WHERE id=$1;
+-- name: GetRequest :one
+SELECT * FROM submissions WHERE id=$1 FOR UPDATE;
 -- name: Balance :one
 SELECT greatest(0, annual_leave-(SELECT count(*) FROM submissions WHERE user_id=$1 AND status='approved' AND cut_leave AND extract(year FROM work_date)=sqlc.arg(year)::int))::int AS remaining FROM office_config WHERE id=1;
 -- name: HasAttendance :one
@@ -70,3 +72,31 @@ SELECT count(*) FILTER(WHERE kind='absence') AS absence_days,count(*) FILTER(WHE
 FROM submissions WHERE user_id=$1 AND status='approved' AND extract(year FROM work_date)=sqlc.arg(year)::int;
 -- name: TodayRequests :many
 SELECT * FROM submissions WHERE user_id=$1 AND work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date ORDER BY id;
+
+-- name: SupervisorChain :many
+WITH RECURSIVE chain(id, depth) AS (
+ SELECT u.supervisor_id, 1 FROM users u WHERE u.id=$1 AND u.supervisor_id IS NOT NULL
+ UNION ALL
+ SELECT u.supervisor_id, c.depth+1 FROM chain c JOIN users u ON u.id=c.id WHERE u.supervisor_id IS NOT NULL AND c.depth<32
+)
+SELECT c.id::bigint AS id,u.role FROM chain c JOIN users u ON u.id=c.id WHERE u.active ORDER BY c.depth;
+-- name: Supervisor :one
+SELECT supervisor_id FROM users WHERE id=$1 AND active;
+-- name: HasReports :one
+SELECT EXISTS(SELECT 1 FROM users WHERE supervisor_id=$1 AND active)::bool;
+-- name: Team :many
+SELECT id,username,name,role FROM users WHERE supervisor_id=$1 AND active ORDER BY name,id;
+-- name: AddApproval :exec
+INSERT INTO submission_approvals(submission_id,step,stage,approver_id) VALUES($1,$2,$3,$4);
+-- name: CurrentApproval :one
+SELECT * FROM submission_approvals WHERE submission_id=$1 AND status='pending' ORDER BY step LIMIT 1 FOR UPDATE;
+-- name: DecideApproval :exec
+UPDATE submission_approvals SET status=sqlc.arg(status),decided_by=sqlc.arg(actor)::bigint,decided_at=now() WHERE submission_id=$1 AND step=$2 AND status='pending';
+-- name: Approvals :many
+SELECT * FROM submission_approvals WHERE submission_id=$1 ORDER BY step;
+-- name: PendingApprovals :many
+SELECT s.*,a.step,a.stage FROM submissions s JOIN LATERAL (
+ SELECT step,stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
+) a ON true
+WHERE s.status='pending' AND (a.approver_id=sqlc.arg(uid)::bigint OR (a.stage='hrd' AND sqlc.arg(manager)::bool AND EXISTS(SELECT 1 FROM users u WHERE u.id=sqlc.arg(uid)::bigint AND u.supervisor_id IS NULL)))
+ORDER BY s.created_at, s.id LIMIT 500;

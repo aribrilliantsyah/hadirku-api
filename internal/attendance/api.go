@@ -9,6 +9,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"presence/internal/attendance/store"
@@ -97,6 +98,13 @@ func Register(g *echo.Group, pool *pgxpool.Pool, v *validator.Validate) {
 		return a.q.Requests(r.ctx, store.RequestsParams{UserID: r.user, AllUsers: r.manager})
 	}, 200, false))
 	g.POST("/submissions/:id/decision", a.handler(a.decide, 200, false))
+	g.GET("/submissions/:id/approvals", a.handler(a.approvals, 200, false))
+	g.GET("/approvals", a.handler(func(r request) (any, error) {
+		return a.q.PendingApprovals(r.ctx, store.PendingApprovalsParams{Uid: r.user, Manager: r.manager})
+	}, 200, false))
+	g.GET("/team", a.handler(func(r request) (any, error) {
+		return a.q.Team(r.ctx, pgtype.Int8{Int64: r.user, Valid: true})
+	}, 200, false))
 	g.POST("/overtime/start", a.handler(a.startOvertime, 200, false))
 	g.POST("/overtime/:id/end", a.handler(func(r request) (any, error) {
 		id, e := r.id()

@@ -57,7 +57,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo04"
   },
   {
     "code": "DEMO-006",
@@ -69,7 +70,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo05"
   },
   {
     "code": "DEMO-007",
@@ -81,7 +83,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo06"
   },
   {
     "code": "DEMO-008",
@@ -93,7 +96,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo06"
   },
   {
     "code": "DEMO-009",
@@ -105,7 +109,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo05"
   },
   {
     "code": "DEMO-010",
@@ -117,7 +122,8 @@
     "address": "",
     "description": "",
     "start_date": "2020-01-01",
-    "can_wfh": true
+    "can_wfh": true,
+    "supervisor": "demo09"
   },
   {
     "code": "DEMO-011",

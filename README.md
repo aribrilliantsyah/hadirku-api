@@ -2,15 +2,37 @@
   <img src="assets/hadirku.png" width="112" height="112" alt="Logo Hadirku">
 </p>
 
-# Hadirku
+# Hadirku API
 
-Hadirku adalah API presensi karyawan untuk mencatat jam masuk dan pulang, mengelola izin dan lembur, serta mengekspor rekap ke Excel. Jam presensi berasal dari PostgreSQL dan tanggal kerja mengikuti zona Asia/Jakarta.
+Hadirku API adalah layanan backend Hadirku. Layanan ini mencatat jam masuk dan pulang karyawan, menjalankan pengajuan izin dan lembur dengan persetujuan berjenjang, lalu mengekspor rekap ke Excel. Jam presensi berasal dari PostgreSQL dan tanggal kerja mengikuti zona Asia/Jakarta.
+
+Dua klien memakai API ini:
+
+| Repo | Untuk | Teknologi |
+| --- | --- | --- |
+| [hadirku-mobile](https://github.com/aribrilliantsyah/hadirku-mobile) | Semua karyawan: absen, izin, lembur tim | Flutter |
+| [hadirku-dashboard](https://github.com/aribrilliantsyah/hadirku-dashboard) | Manajemen, IT, dan HRD | SvelteKit |
 
 ## Fitur
 
 - Check-in dan check-out WFO dengan radius kantor, serta WFH sesuai izin akun.
-- Pengajuan izin dan lembur, persetujuan oleh HRD atau admin, dan saldo cuti tahunan.
+- Hierarki atasan langsung. Izin diajukan karyawan sendiri, lembur diajukan atasan langsungnya.
+- Persetujuan naik ke setiap atasan, lalu ke HRD puncak. Saldo cuti tahunan dihitung dari izin yang disetujui.
 - Dashboard kehadiran, unggahan privat, dan laporan per periode dalam format XLSX.
+
+## Alur persetujuan
+
+```text
+demo04 (HRD, puncak)
+└─ demo05
+   ├─ demo06
+   │  ├─ demo07
+   │  └─ demo08
+   └─ demo09
+      └─ demo10
+```
+
+Lembur `demo07` diajukan `demo06`, disetujui `demo05`, lalu `demo04`. Cuti `demo07` diajukan sendiri lalu melewati `demo06`, `demo05`, dan `demo04`. Penolakan di langkah mana pun menutup pengajuan. Rincian aturan ada di [internal/attendance/README.md](internal/attendance/README.md).
 
 ## Stack
 

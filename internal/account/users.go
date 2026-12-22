@@ -24,10 +24,24 @@ type userFields struct {
 	Email          string `json:"email" validate:"required,email,max=254"`
 	CanWFH         bool   `json:"can_wfh"`
 	DeviceRequired bool   `json:"device_required"`
+	SupervisorID   int64  `json:"supervisor_id" validate:"gte=0"`
 }
 
 func nullableText(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
+}
+func (s service) supervisor(c *echo.Context, user int64, r userFields) (pgtype.Int8, error) {
+	if r.SupervisorID == 0 {
+		return pgtype.Int8{}, nil
+	}
+	ok, err := s.q.SupervisorAllowed(c.Request().Context(), db.SupervisorAllowedParams{UserID: user, Supervisor: r.SupervisorID})
+	if err != nil {
+		return pgtype.Int8{}, err
+	}
+	if !ok.Bool {
+		return pgtype.Int8{}, echo.NewHTTPError(422, "invalid_supervisor")
+	}
+	return pgtype.Int8{Int64: r.SupervisorID, Valid: true}, nil
 }
 func (s service) profileInputs(c *echo.Context, r userFields) (pgtype.Date, error) {
 	var date pgtype.Date
@@ -99,13 +113,17 @@ func (s service) create(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	boss, err := s.supervisor(c, 0, r.userFields)
+	if err != nil {
+		return err
+	}
 	hash, err := passwordHash(r.Password)
 	if err != nil {
 		return err
 	}
 	id, err := s.q.CreateUser(c.Request().Context(), db.CreateUserParams{Username: r.Username, Name: r.Name, Role: r.Role, Email: r.Email, PasswordHash: hash, CanWfh: r.CanWFH,
 		UserCode: nullableText(r.UserCode), Phone: r.Phone, Address: r.Address, Description: r.Description, StartedWorkAt: date, ProfilePicture: nullableText(r.ProfilePicture),
-		DeviceRequired: r.DeviceRequired})
+		DeviceRequired: r.DeviceRequired, SupervisorID: boss})
 	if err != nil {
 		return writeError(err)
 	}
@@ -144,9 +162,17 @@ func (s service) update(c *echo.Context) error {
 	}
 	defer tx.Rollback(ctx)
 	q := s.q.WithTx(tx)
+	// Serialise hierarchy edits so two updates cannot close a cycle between them.
+	if err = q.LockHierarchy(ctx); err != nil {
+		return err
+	}
+	boss, err := service{s.pool, s.v, q}.supervisor(c, id, r.userFields)
+	if err != nil {
+		return err
+	}
 	n, err := q.UpdateUser(ctx, db.UpdateUserParams{ID: id, Name: r.Name, Email: r.Email, Role: r.Role, CanWfh: r.CanWFH,
 		UserCode: nullableText(r.UserCode), Phone: r.Phone, Address: r.Address, Description: r.Description, StartedWorkAt: date, ProfilePicture: nullableText(r.ProfilePicture),
-		DeviceRequired: r.DeviceRequired, Active: *r.Active})
+		DeviceRequired: r.DeviceRequired, Active: *r.Active, SupervisorID: boss})
 	if err != nil {
 		return writeError(err)
 	}

@@ -3,7 +3,7 @@
   "info": {
     "title": "Hadirku API",
     "version": "2.0",
-    "description": "Masuk melalui POST /api/v2/auth/login, lalu masukkan access_token pada autentikasi Bearer untuk mencoba endpoint privat."
+    "description": "Layanan backend Hadirku untuk aplikasi mobile karyawan dan dashboard HRD. Masuk melalui POST /api/v2/auth/login, lalu masukkan access_token pada autentikasi Bearer untuk mencoba endpoint privat."
   },
   "servers": [
     {
@@ -1288,7 +1288,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "description": "Maksimum 500 entri. Admin dan HRD melihat seluruh pengajuan."
+        "description": "Maksimum 500 entri. Admin dan HRD melihat seluruh pengajuan; pengguna lain melihat pengajuan miliknya dan yang ia ajukan untuk tim."
       },
       "post": {
         "tags": [
@@ -1318,6 +1318,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
           }
         },
         "requestBody": {
@@ -1346,6 +1349,11 @@
                   },
                   "absence_type_id": {
                     "type": "integer"
+                  },
+                  "user_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Hanya untuk lembur: ID anggota tim langsung. Kosongkan untuk diri sendiri."
                   }
                 },
                 "required": [
@@ -1357,7 +1365,7 @@
             }
           }
         },
-        "description": "Isi absence_type_id untuk izin dan hilangkan untuk lembur."
+        "description": "Izin (absence) selalu diajukan sendiri dan memerlukan absence_type_id. Lembur untuk karyawan yang punya atasan diajukan oleh atasan langsungnya dengan user_id; atasan atau karyawan tanpa atasan mengajukan lembur sendiri. Persetujuan berjalan berurutan naik ke setiap atasan aktif (tingkat pengaju dilewati), lalu HRD atau admin puncak. Bila puncak rantai adalah HRD atau admin, persetujuannya menjadi langkah terakhir."
       }
     },
     "/api/v2/submissions/{id}/decision": {
@@ -1429,7 +1437,7 @@
             "in": "path"
           }
         ],
-        "description": "Pemohon dapat membatalkan. Admin atau HRD lain dapat menyetujui atau menolak pengajuan pending."
+        "description": "Pemohon atau pengaju dapat membatalkan pengajuan pending. approved atau rejected hanya diterima dari pemutus langkah aktif: atasan yang tercantum, atau pada tahap hrd, HRD/admin yang tidak punya atasan (boleh untuk pengajuannya sendiri). Penolakan di langkah mana pun menutup pengajuan; persetujuan di langkah terakhir menyetujuinya. Respons memuat status pengajuan setelah keputusan."
       }
     },
     "/api/v2/overtime/start": {
@@ -2022,6 +2030,117 @@
           }
         }
       }
+    },
+    "/api/v2/submissions/{id}/approvals": {
+      "get": {
+        "tags": [
+          "Izin dan lembur"
+        ],
+        "summary": "Lihat langkah persetujuan",
+        "operationId": "getSubmissionsIdApprovals",
+        "description": "Untuk pemohon, pengaju, pemutus di rantai, admin, dan HRD.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubmissionApproval"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v2/approvals": {
+      "get": {
+        "tags": [
+          "Izin dan lembur"
+        ],
+        "summary": "Antrean persetujuan saya",
+        "operationId": "getApprovals",
+        "description": "Pengajuan pending yang langkah aktifnya menunggu pengguna ini. HRD dan admin tanpa atasan juga melihat semua langkah hrd. Terlama lebih dulu, maksimum 500.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PendingApproval"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v2/team": {
+      "get": {
+        "tags": [
+          "Izin dan lembur"
+        ],
+        "summary": "Anggota tim langsung",
+        "operationId": "getTeam",
+        "description": "Karyawan aktif yang atasan langsungnya adalah pengguna ini. Dipakai untuk memilih user_id saat mengajukan lembur.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TeamMember"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2195,6 +2314,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "integer",
+            "description": "Pengguna yang membuat pengajuan; berbeda dari user_id bila lembur diajukan atasan."
           }
         },
         "required": [
@@ -2211,7 +2334,8 @@
           "reviewed_at",
           "overtime_start",
           "overtime_end",
-          "created_at"
+          "created_at",
+          "submitted_by"
         ]
       },
       "OfficeHoliday": {
@@ -2387,6 +2511,12 @@
               "string",
               "null"
             ]
+          },
+          "supervisor_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2403,7 +2533,8 @@
           "address",
           "description",
           "started_work_at",
-          "profile_picture"
+          "profile_picture",
+          "supervisor_id"
         ]
       },
       "Report": {
@@ -2702,6 +2833,11 @@
           },
           "profile_picture": {
             "type": "string"
+          },
+          "supervisor_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh membentuk lingkaran."
           }
         },
         "required": [
@@ -2757,6 +2893,11 @@
           },
           "profile_picture": {
             "type": "string"
+          },
+          "supervisor_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ID atasan langsung. 0 atau tidak diisi berarti tanpa atasan. Atasan harus aktif dan tidak boleh membentuk lingkaran."
           }
         },
         "required": [
@@ -2786,6 +2927,111 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "SubmissionApproval": {
+        "type": "object",
+        "properties": {
+          "submission_id": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "integer",
+            "description": "Urutan persetujuan, mulai dari 1."
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "supervisor",
+              "hrd"
+            ]
+          },
+          "approver_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Atasan yang harus memutuskan. null pada tahap hrd: HRD atau admin puncak mana pun."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ]
+          },
+          "decided_by": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "submission_id",
+          "step",
+          "stage",
+          "approver_id",
+          "status",
+          "decided_by",
+          "decided_at"
+        ]
+      },
+      "PendingApproval": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Submission"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "integer"
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "supervisor",
+                  "hrd"
+                ]
+              }
+            },
+            "required": [
+              "step",
+              "stage"
+            ]
+          }
+        ]
+      },
+      "TeamMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "role"
         ]
       }
     },

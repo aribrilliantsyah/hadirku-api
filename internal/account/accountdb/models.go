@@ -25,4 +25,5 @@ type User struct {
 	Description    string      `json:"description"`
 	StartedWorkAt  pgtype.Date `json:"started_work_at"`
 	ProfilePicture pgtype.Text `json:"profile_picture"`
+	SupervisorID   pgtype.Int8 `json:"supervisor_id"`
 }

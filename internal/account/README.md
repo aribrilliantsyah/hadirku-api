@@ -14,11 +14,15 @@ Semua rute memakai awalan /api/v2. Kirim JSON dan gunakan Authorization Bearer p
 | PUT /me/password | current_password dan new_password. |
 | GET /users?offset=0 | Admin, maksimum 100 pengguna per halaman. |
 | GET /users/{id} | Admin, HRD atau pemilik akun. |
-| POST /users | Admin mengirim username, password, name, email, role, can_wfh dan device_required. |
-| PUT /users/{id} | Admin mengirim name, email, role, can_wfh, device_required dan active. Pakai active=false untuk menonaktifkan. |
+| POST /users | Admin mengirim username, password, name, email, role, can_wfh, device_required dan supervisor_id (opsional). |
+| PUT /users/{id} | Admin mengirim name, email, role, can_wfh, device_required, supervisor_id dan active. Pakai active=false untuk menonaktifkan. |
 | PUT /users/{id}/password | Admin mengatur new_password. |
 | DELETE /users/{id}/device | Admin melepaskan perangkat dan mengakhiri sesi. |
 
 Pemulihan email memerlukan SMTP_ADDRESS (host:port untuk STARTTLS), SMTP_FROM, dan bila perlu SMTP_USERNAME serta SMTP_PASSWORD. Peran yang tersedia adalah admin, hrd, karyawan. Sandi baru minimal 12 karakter dan maksimal 72 byte.
 
 Profil pada GET /me, GET /users/{id}, dan daftar pengguna memuat `user_code`, `phone`, `address`, `description`, `started_work_at` (YYYY-MM-DD atau null), dan `profile_picture` (ID upload privat atau null). Admin dapat mengirim keenam field ini pada POST dan PUT pengguna. PUT mengganti seluruh profil. Field opsional yang kosong atau dihilangkan mengosongkan nilai sebelumnya. Kode pegawai harus unik, dan foto harus merujuk upload JPEG/PNG. Akun seed memuat profil contoh; foto default ditampilkan oleh klien saat profile_picture bernilai null.
+
+## Atasan langsung
+
+Setiap pengguna boleh punya satu atasan langsung (`supervisor_id`), dan atasan itu boleh punya atasan lagi. Peran tidak membatasi hierarki: karyawan, HRD, dan admin dapat berada di tingkat mana pun. Atasan harus akun aktif, bukan diri sendiri, dan tidak boleh membentuk lingkaran; pelanggaran mengembalikan `422 invalid_supervisor`. Kosongkan atau kirim 0 untuk melepas atasan. Seed pertama memberi contoh rantai `demo04` (HRD) → `demo05` → `demo06` → `demo07`, `demo08`, serta `demo05` → `demo09` → `demo10`.
