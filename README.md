@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hadirku.png" width="112" height="112" alt="Logo Hadirku">
+</p>
+
 # Hadirku
 
 Hadirku adalah API presensi karyawan untuk mencatat jam masuk dan pulang, mengelola izin dan lembur, serta mengekspor rekap ke Excel. Jam presensi berasal dari PostgreSQL dan tanggal kerja mengikuti zona Asia/Jakarta.

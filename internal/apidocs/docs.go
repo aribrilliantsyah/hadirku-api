@@ -14,7 +14,13 @@ var spec []byte
 //go:embed index.html
 var page string
 
+//go:embed favicon.ico
+var favicon []byte
+
 func Register(e *echo.Echo) {
+	e.GET("/favicon.ico", func(c *echo.Context) error {
+		return c.Blob(http.StatusOK, "image/x-icon", favicon)
+	})
 	e.GET("/openapi.json", func(c *echo.Context) error {
 		return c.Blob(http.StatusOK, "application/json", spec)
 	})
