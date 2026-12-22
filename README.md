@@ -55,3 +55,34 @@ Jalankan `make test` untuk pengujian dan `make generate` setelah mengubah query 
 ## Deployment
 
 Pada panel, gunakan startup command `./bin/presence serve`. Untuk VPS, pasang binary ke `/usr/local/bin/presence`, simpan environment di `/etc/presence/presence.env` dengan izin `0600`, lalu gunakan [unit systemd](deploy/presence.service) dan [Caddyfile](deploy/Caddyfile). Arahkan domain ke VPS, isi `PRESENCE_DOMAIN` pada konfigurasi Caddy, lalu cek `GET /healthz`.
+
+## Binary dan image dari GitHub
+
+Workflow **Build Hadirku** berjalan saat push ke `main`, saat membuat tag `v*`, atau secara manual dari tab Actions. Dari GitHub CLI:
+
+```sh
+gh workflow run build.yml --repo aribrilliantsyah/Hadirku --ref main
+gh run list --repo aribrilliantsyah/Hadirku --workflow build.yml --limit 3
+gh run download RUN_ID --repo aribrilliantsyah/Hadirku --name hadirku-linux-amd64 --dir bin
+chmod +x bin/hadirku-linux-amd64
+```
+
+Ganti `RUN_ID` dengan ID run yang selesai. Binary Linux AMD64 membaca environment proses. Untuk membangun sendiri, jalankan `scripts/build-linux.sh` lalu `docker build --platform linux/amd64 -t hadirku:local .`.
+
+### Menjalankan container
+
+Image GHCR tersedia dengan tag `latest` dari branch main, `sha-<commit lengkap>`, atau tag versi saat rilis. Pada panel, pilih image `ghcr.io/aribrilliantsyah/hadirku:latest`, port internal 8080, dan volume persisten di `/var/lib/hadirku/uploads`. Image menjalankan `serve` secara default.
+
+Isi environment panel atau file `.env` berdasarkan `.env.example`. Atur `DATABASE_URL` ke host PostgreSQL yang dapat dijangkau dari container (misalnya nama service `postgres` pada Docker network yang sama). Sertakan `SEED_ADMIN_PASSWORD` pada startup pertama. Contoh untuk reverse proxy di host:
+
+```sh
+docker run -d --name hadirku --restart unless-stopped \
+  --env-file .env \
+  -e LISTEN_ADDR=0.0.0.0:8080 \
+  -e UPLOAD_DIR=/var/lib/hadirku/uploads \
+  -p 127.0.0.1:8080:8080 \
+  -v hadirku-uploads:/var/lib/hadirku/uploads \
+  ghcr.io/aribrilliantsyah/hadirku:latest
+```
+
+Jika PostgreSQL berada di network Docker terpisah dari network default, tambahkan `--network NAMA_NETWORK`. Kredensial database dan SMTP diberikan saat container dijalankan. Mengubah environment cukup dengan membuat ulang container menggunakan volume yang sama. Package GHCR privat memerlukan login registry dengan izin `read:packages`.
