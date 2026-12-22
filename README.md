@@ -49,8 +49,8 @@ Lembur `demo07` diajukan `demo06`, disetujui `demo05`, lalu `demo04`. Cuti `demo
 Siapkan Go sesuai [go.mod](go.mod), Make, dan database PostgreSQL kosong. Role database perlu izin untuk membuat tabel.
 
 ```sh
-git clone https://github.com/aribrilliantsyah/Hadirku.git
-cd Hadirku
+git clone https://github.com/aribrilliantsyah/hadirku-api.git
+cd hadirku-api
 install -m 600 .env.example .env
 ```
 
@@ -83,9 +83,9 @@ Pada panel, gunakan startup command `./bin/presence serve`. Untuk VPS, pasang bi
 Workflow **Build Hadirku** berjalan saat push ke `main`, saat membuat tag `v*`, atau secara manual dari tab Actions. Dari GitHub CLI:
 
 ```sh
-gh workflow run build.yml --repo aribrilliantsyah/Hadirku --ref main
-gh run list --repo aribrilliantsyah/Hadirku --workflow build.yml --limit 3
-gh run download RUN_ID --repo aribrilliantsyah/Hadirku --name hadirku-linux-amd64 --dir bin
+gh workflow run build.yml --repo aribrilliantsyah/hadirku-api --ref main
+gh run list --repo aribrilliantsyah/hadirku-api --workflow build.yml --limit 3
+gh run download RUN_ID --repo aribrilliantsyah/hadirku-api --name hadirku-linux-amd64 --dir bin
 chmod +x bin/hadirku-linux-amd64
 ```
 
@@ -93,7 +93,7 @@ Ganti `RUN_ID` dengan ID run yang selesai. Binary Linux AMD64 membaca environmen
 
 ### Menjalankan container
 
-Image GHCR tersedia dengan tag `latest` dari branch main, `sha-<commit lengkap>`, atau tag versi saat rilis. Pada panel, pilih image `ghcr.io/aribrilliantsyah/hadirku:latest`, port internal 8080, dan volume persisten di `/var/lib/hadirku/uploads`. Image menjalankan `serve` secara default.
+Image GHCR tersedia dengan tag `latest` dari branch main, `sha-<commit lengkap>`, atau tag versi saat rilis. Pada panel, pilih image `ghcr.io/aribrilliantsyah/hadirku-api:latest`, port internal 8080, dan volume persisten di `/var/lib/hadirku/uploads`. Image menjalankan `serve` secara default.
 
 Isi environment panel atau file `.env` berdasarkan `.env.example`. Atur `DATABASE_URL` ke host PostgreSQL yang dapat dijangkau dari container (misalnya nama service `postgres` pada Docker network yang sama). Sertakan `SEED_ADMIN_PASSWORD` pada startup pertama. Contoh untuk reverse proxy di host:
 
@@ -104,7 +104,7 @@ docker run -d --name hadirku --restart unless-stopped \
   -e UPLOAD_DIR=/var/lib/hadirku/uploads \
   -p 127.0.0.1:8080:8080 \
   -v hadirku-uploads:/var/lib/hadirku/uploads \
-  ghcr.io/aribrilliantsyah/hadirku:latest
+  ghcr.io/aribrilliantsyah/hadirku-api:latest
 ```
 
 Jika PostgreSQL berada di network Docker terpisah dari network default, tambahkan `--network NAMA_NETWORK`. Kredensial database dan SMTP diberikan saat container dijalankan. Mengubah environment cukup dengan membuat ulang container menggunakan volume yang sama. Package GHCR privat memerlukan login registry dengan izin `read:packages`.
