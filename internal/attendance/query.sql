@@ -33,7 +33,8 @@ SELECT sqlc.arg(uid),sqlc.arg(submitter),sqlc.arg(kind),sqlc.arg(day)::text::dat
 FROM (SELECT 1) x LEFT JOIN absence_types t ON t.id=sqlc.arg(type_id)::bigint AND t.active
 WHERE (sqlc.arg(kind)::text='overtime' OR t.id IS NOT NULL) RETURNING *;
 -- name: Requests :many
-SELECT * FROM submissions WHERE user_id=$1 OR submitted_by=$1 OR sqlc.arg(all_users)::bool ORDER BY id DESC LIMIT 500;
+SELECT s.*,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE s.user_id=sqlc.arg(user_id) OR s.submitted_by=sqlc.arg(user_id) OR sqlc.arg(all_users)::bool ORDER BY s.id DESC LIMIT 500;
 -- name: GetSubmission :one
 SELECT * FROM submissions WHERE id=$1;
 -- name: GetRequest :one
@@ -58,8 +59,8 @@ SELECT * FROM office_holidays ORDER BY work_date;
 -- name: DeleteHoliday :execrows
 DELETE FROM office_holidays WHERE work_date=sqlc.arg(day)::text::date;
 -- name: Monitor :many
-SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence
-FROM users u LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=sqlc.arg(day)::text::date
+SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence,coalesce(a.late_minutes,0)::int AS late_minutes,sv.name AS supervisor_name
+FROM users u LEFT JOIN users sv ON sv.id=u.supervisor_id LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=sqlc.arg(day)::text::date
 LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=sqlc.arg(day)::text::date AND s.kind='absence' AND s.status='approved'
 LEFT JOIN absence_types t ON t.id=s.absence_type_id
 WHERE u.active AND u.role='karyawan' ORDER BY u.name,u.id;
@@ -85,7 +86,13 @@ SELECT supervisor_id FROM users WHERE id=$1 AND active;
 -- name: HasReports :one
 SELECT EXISTS(SELECT 1 FROM users WHERE supervisor_id=$1 AND active)::bool;
 -- name: Team :many
-SELECT id,username,name,role FROM users WHERE supervisor_id=$1 AND active ORDER BY name,id;
+SELECT u.id,u.username,u.name,u.role,a.check_in,a.check_out,coalesce(a.late_minutes,0)::int AS late_minutes,t.name AS absence,
+ (SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports
+FROM users u
+LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date
+LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved'
+LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE u.supervisor_id=$1 AND u.active ORDER BY u.name,u.id;
 -- name: AddApproval :exec
 INSERT INTO submission_approvals(submission_id,step,stage,approver_id) VALUES($1,$2,$3,$4);
 -- name: CurrentApproval :one
@@ -94,9 +101,17 @@ SELECT * FROM submission_approvals WHERE submission_id=$1 AND status='pending' O
 UPDATE submission_approvals SET status=sqlc.arg(status),decided_by=sqlc.arg(actor)::bigint,decided_at=now() WHERE submission_id=$1 AND step=$2 AND status='pending';
 -- name: Approvals :many
 SELECT * FROM submission_approvals WHERE submission_id=$1 ORDER BY step;
+-- name: ApprovalSteps :many
+SELECT a.*,p.name AS approver_name,d.name AS decided_by_name FROM submission_approvals a
+LEFT JOIN users p ON p.id=a.approver_id LEFT JOIN users d ON d.id=a.decided_by
+WHERE a.submission_id=$1 ORDER BY a.step;
 -- name: PendingApprovals :many
-SELECT s.*,a.step,a.stage FROM submissions s JOIN LATERAL (
+SELECT s.*,a.step,a.stage,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN LATERAL (
  SELECT step,stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
-) a ON true
-WHERE s.status='pending' AND (a.approver_id=sqlc.arg(uid)::bigint OR (a.stage='hrd' AND sqlc.arg(manager)::bool AND EXISTS(SELECT 1 FROM users u WHERE u.id=sqlc.arg(uid)::bigint AND u.supervisor_id IS NULL)))
+) a ON true JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE s.status='pending' AND (a.approver_id=sqlc.arg(uid)::bigint OR (a.stage='hrd' AND sqlc.arg(manager)::bool AND EXISTS(SELECT 1 FROM users m WHERE m.id=sqlc.arg(uid)::bigint AND m.supervisor_id IS NULL)))
 ORDER BY s.created_at, s.id LIMIT 500;
+-- name: DecidedApprovals :many
+SELECT s.*,a.step,a.stage,a.status AS decision,a.decided_at,u.name AS user_name,b.name AS submitted_by_name
+FROM submission_approvals a JOIN submissions s ON s.id=a.submission_id JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE a.decided_by=$1 ORDER BY a.decided_at DESC, s.id DESC LIMIT 200;

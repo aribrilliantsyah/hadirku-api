@@ -466,6 +466,17 @@ func (q *Queries) SupervisorAllowed(ctx context.Context, arg SupervisorAllowedPa
 	return allowed, err
 }
 
+const supervisorName = `-- name: SupervisorName :one
+SELECT s.name FROM users u JOIN users s ON s.id=u.supervisor_id WHERE u.id=$1
+`
+
+func (q *Queries) SupervisorName(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, supervisorName, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const updateUser = `-- name: UpdateUser :execrows
 UPDATE users SET name=$2,email=$3,role=$4,can_wfh=$5,active=$6,device_required=$7,user_code=$8,phone=$9,address=$10,description=$11,started_work_at=$12,profile_picture=$13,supervisor_id=$14 WHERE id=$1
 `

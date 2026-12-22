@@ -171,8 +171,14 @@ func TestBootstrapAndLogin(t *testing.T) {
 		t.Fatal("overtime approved before HRD")
 	}
 	decide(ot, tokens["demo05"], "approved", 403)
-	if raw := request("GET", "/approvals", "", tokens["demo04"], 200); !strings.Contains(string(raw), fmt.Sprintf(`"id":%d`, ot)) {
+	if raw := request("GET", "/approvals", "", tokens["demo04"], 200); !strings.Contains(string(raw), fmt.Sprintf(`"id":%d`, ot)) || !strings.Contains(string(raw), `"submitted_by_name":"Pengguna Demo 06"`) {
 		t.Fatalf("HRD queue misses request: %s", raw)
+	}
+	if raw := request("GET", fmt.Sprintf("/submissions/%d/approvals", ot), "", tokens["demo07"], 200); !strings.Contains(string(raw), `"decided_by_name":"Pengguna Demo 05"`) {
+		t.Fatalf("approval steps miss names: %s", raw)
+	}
+	if raw := request("GET", "/approvals/decided", "", tokens["demo05"], 200); !strings.Contains(string(raw), fmt.Sprintf(`"id":%d`, ot)) || !strings.Contains(string(raw), `"decision":"approved"`) {
+		t.Fatalf("decided list of demo05: %s", raw)
 	}
 	decide(ot, tokens["demo04"], "approved", 200)
 	if state(ot) != "approved" {
@@ -201,5 +207,8 @@ func TestBootstrapAndLogin(t *testing.T) {
 	request("PUT", fmt.Sprintf("/users/%d", ids["demo04"]), fmt.Sprintf(`{"name":"Pengguna Demo 04","role":"hrd","email":"demo04@example.org","active":true,"supervisor_id":%d}`, ids["demo07"]), adminToken, 422)
 	if raw := request("GET", "/team", "", tokens["demo06"], 200); !strings.Contains(string(raw), "demo07") || !strings.Contains(string(raw), "demo08") {
 		t.Fatalf("team of demo06: %s", raw)
+	}
+	if raw := request("GET", "/me", "", tokens["demo07"], 200); !strings.Contains(string(raw), `"supervisor_name":"Pengguna Demo 06"`) {
+		t.Fatalf("me of demo07: %s", raw)
 	}
 }

@@ -189,7 +189,7 @@ func (a api) approvals(r request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	steps, e := a.q.Approvals(r.ctx, id)
+	steps, e := a.q.ApprovalSteps(r.ctx, id)
 	if e != nil {
 		return nil, e
 	}

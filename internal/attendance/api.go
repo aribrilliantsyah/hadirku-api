@@ -102,6 +102,9 @@ func Register(g *echo.Group, pool *pgxpool.Pool, v *validator.Validate) {
 	g.GET("/approvals", a.handler(func(r request) (any, error) {
 		return a.q.PendingApprovals(r.ctx, store.PendingApprovalsParams{Uid: r.user, Manager: r.manager})
 	}, 200, false))
+	g.GET("/approvals/decided", a.handler(func(r request) (any, error) {
+		return a.q.DecidedApprovals(r.ctx, pgtype.Int8{Int64: r.user, Valid: true})
+	}, 200, false))
 	g.GET("/team", a.handler(func(r request) (any, error) {
 		return a.q.Team(r.ctx, pgtype.Int8{Int64: r.user, Valid: true})
 	}, 200, false))

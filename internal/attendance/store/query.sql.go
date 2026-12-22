@@ -32,6 +32,54 @@ func (q *Queries) AddApproval(ctx context.Context, arg AddApprovalParams) error 
 	return err
 }
 
+const approvalSteps = `-- name: ApprovalSteps :many
+SELECT a.submission_id, a.step, a.stage, a.approver_id, a.status, a.decided_by, a.decided_at,p.name AS approver_name,d.name AS decided_by_name FROM submission_approvals a
+LEFT JOIN users p ON p.id=a.approver_id LEFT JOIN users d ON d.id=a.decided_by
+WHERE a.submission_id=$1 ORDER BY a.step
+`
+
+type ApprovalStepsRow struct {
+	SubmissionID  int64              `json:"submission_id"`
+	Step          int16              `json:"step"`
+	Stage         string             `json:"stage"`
+	ApproverID    pgtype.Int8        `json:"approver_id"`
+	Status        string             `json:"status"`
+	DecidedBy     pgtype.Int8        `json:"decided_by"`
+	DecidedAt     pgtype.Timestamptz `json:"decided_at"`
+	ApproverName  pgtype.Text        `json:"approver_name"`
+	DecidedByName pgtype.Text        `json:"decided_by_name"`
+}
+
+func (q *Queries) ApprovalSteps(ctx context.Context, submissionID int64) ([]ApprovalStepsRow, error) {
+	rows, err := q.db.Query(ctx, approvalSteps, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ApprovalStepsRow{}
+	for rows.Next() {
+		var i ApprovalStepsRow
+		if err := rows.Scan(
+			&i.SubmissionID,
+			&i.Step,
+			&i.Stage,
+			&i.ApproverID,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.ApproverName,
+			&i.DecidedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const approvals = `-- name: Approvals :many
 SELECT submission_id, step, stage, approver_id, status, decided_by, decided_at FROM submission_approvals WHERE submission_id=$1 ORDER BY step
 `
@@ -266,6 +314,78 @@ func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) 
 	return err
 }
 
+const decidedApprovals = `-- name: DecidedApprovals :many
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,a.status AS decision,a.decided_at,u.name AS user_name,b.name AS submitted_by_name
+FROM submission_approvals a JOIN submissions s ON s.id=a.submission_id JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE a.decided_by=$1 ORDER BY a.decided_at DESC, s.id DESC LIMIT 200
+`
+
+type DecidedApprovalsRow struct {
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"user_id"`
+	Kind            string             `json:"kind"`
+	WorkDate        pgtype.Date        `json:"work_date"`
+	Status          string             `json:"status"`
+	AbsenceTypeID   pgtype.Int8        `json:"absence_type_id"`
+	Reason          string             `json:"reason"`
+	Attachment      string             `json:"attachment"`
+	CutLeave        bool               `json:"cut_leave"`
+	ReviewedBy      pgtype.Int8        `json:"reviewed_by"`
+	ReviewedAt      pgtype.Timestamptz `json:"reviewed_at"`
+	OvertimeStart   pgtype.Timestamptz `json:"overtime_start"`
+	OvertimeEnd     pgtype.Timestamptz `json:"overtime_end"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	SubmittedBy     int64              `json:"submitted_by"`
+	Step            int16              `json:"step"`
+	Stage           string             `json:"stage"`
+	Decision        string             `json:"decision"`
+	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
+	UserName        string             `json:"user_name"`
+	SubmittedByName string             `json:"submitted_by_name"`
+}
+
+func (q *Queries) DecidedApprovals(ctx context.Context, decidedBy pgtype.Int8) ([]DecidedApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, decidedApprovals, decidedBy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DecidedApprovalsRow{}
+	for rows.Next() {
+		var i DecidedApprovalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Kind,
+			&i.WorkDate,
+			&i.Status,
+			&i.AbsenceTypeID,
+			&i.Reason,
+			&i.Attachment,
+			&i.CutLeave,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.OvertimeStart,
+			&i.OvertimeEnd,
+			&i.CreatedAt,
+			&i.SubmittedBy,
+			&i.Step,
+			&i.Stage,
+			&i.Decision,
+			&i.DecidedAt,
+			&i.UserName,
+			&i.SubmittedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteHoliday = `-- name: DeleteHoliday :execrows
 DELETE FROM office_holidays WHERE work_date=$1::text::date
 `
@@ -495,20 +615,22 @@ func (q *Queries) LockUser(ctx context.Context, id int64) (bool, error) {
 }
 
 const monitor = `-- name: Monitor :many
-SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence
-FROM users u LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=$1::text::date
+SELECT u.id AS user_id,u.name,a.check_in,a.check_out,a.mode,t.name AS absence,coalesce(a.late_minutes,0)::int AS late_minutes,sv.name AS supervisor_name
+FROM users u LEFT JOIN users sv ON sv.id=u.supervisor_id LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=$1::text::date
 LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=$1::text::date AND s.kind='absence' AND s.status='approved'
 LEFT JOIN absence_types t ON t.id=s.absence_type_id
 WHERE u.active AND u.role='karyawan' ORDER BY u.name,u.id
 `
 
 type MonitorRow struct {
-	UserID   int64              `json:"user_id"`
-	Name     string             `json:"name"`
-	CheckIn  pgtype.Timestamptz `json:"check_in"`
-	CheckOut pgtype.Timestamptz `json:"check_out"`
-	Mode     pgtype.Text        `json:"mode"`
-	Absence  pgtype.Text        `json:"absence"`
+	UserID         int64              `json:"user_id"`
+	Name           string             `json:"name"`
+	CheckIn        pgtype.Timestamptz `json:"check_in"`
+	CheckOut       pgtype.Timestamptz `json:"check_out"`
+	Mode           pgtype.Text        `json:"mode"`
+	Absence        pgtype.Text        `json:"absence"`
+	LateMinutes    int32              `json:"late_minutes"`
+	SupervisorName pgtype.Text        `json:"supervisor_name"`
 }
 
 func (q *Queries) Monitor(ctx context.Context, day string) ([]MonitorRow, error) {
@@ -527,6 +649,8 @@ func (q *Queries) Monitor(ctx context.Context, day string) ([]MonitorRow, error)
 			&i.CheckOut,
 			&i.Mode,
 			&i.Absence,
+			&i.LateMinutes,
+			&i.SupervisorName,
 		); err != nil {
 			return nil, err
 		}
@@ -560,10 +684,10 @@ func (q *Queries) Office(ctx context.Context) (OfficeConfig, error) {
 }
 
 const pendingApprovals = `-- name: PendingApprovals :many
-SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage FROM submissions s JOIN LATERAL (
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,a.step,a.stage,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN LATERAL (
  SELECT step,stage,approver_id FROM submission_approvals WHERE submission_id=s.id AND status='pending' ORDER BY step LIMIT 1
-) a ON true
-WHERE s.status='pending' AND (a.approver_id=$1::bigint OR (a.stage='hrd' AND $2::bool AND EXISTS(SELECT 1 FROM users u WHERE u.id=$1::bigint AND u.supervisor_id IS NULL)))
+) a ON true JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE s.status='pending' AND (a.approver_id=$1::bigint OR (a.stage='hrd' AND $2::bool AND EXISTS(SELECT 1 FROM users m WHERE m.id=$1::bigint AND m.supervisor_id IS NULL)))
 ORDER BY s.created_at, s.id LIMIT 500
 `
 
@@ -573,23 +697,25 @@ type PendingApprovalsParams struct {
 }
 
 type PendingApprovalsRow struct {
-	ID            int64              `json:"id"`
-	UserID        int64              `json:"user_id"`
-	Kind          string             `json:"kind"`
-	WorkDate      pgtype.Date        `json:"work_date"`
-	Status        string             `json:"status"`
-	AbsenceTypeID pgtype.Int8        `json:"absence_type_id"`
-	Reason        string             `json:"reason"`
-	Attachment    string             `json:"attachment"`
-	CutLeave      bool               `json:"cut_leave"`
-	ReviewedBy    pgtype.Int8        `json:"reviewed_by"`
-	ReviewedAt    pgtype.Timestamptz `json:"reviewed_at"`
-	OvertimeStart pgtype.Timestamptz `json:"overtime_start"`
-	OvertimeEnd   pgtype.Timestamptz `json:"overtime_end"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	SubmittedBy   int64              `json:"submitted_by"`
-	Step          int16              `json:"step"`
-	Stage         string             `json:"stage"`
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"user_id"`
+	Kind            string             `json:"kind"`
+	WorkDate        pgtype.Date        `json:"work_date"`
+	Status          string             `json:"status"`
+	AbsenceTypeID   pgtype.Int8        `json:"absence_type_id"`
+	Reason          string             `json:"reason"`
+	Attachment      string             `json:"attachment"`
+	CutLeave        bool               `json:"cut_leave"`
+	ReviewedBy      pgtype.Int8        `json:"reviewed_by"`
+	ReviewedAt      pgtype.Timestamptz `json:"reviewed_at"`
+	OvertimeStart   pgtype.Timestamptz `json:"overtime_start"`
+	OvertimeEnd     pgtype.Timestamptz `json:"overtime_end"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	SubmittedBy     int64              `json:"submitted_by"`
+	Step            int16              `json:"step"`
+	Stage           string             `json:"stage"`
+	UserName        string             `json:"user_name"`
+	SubmittedByName string             `json:"submitted_by_name"`
 }
 
 func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsParams) ([]PendingApprovalsRow, error) {
@@ -619,6 +745,8 @@ func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsPara
 			&i.SubmittedBy,
 			&i.Step,
 			&i.Stage,
+			&i.UserName,
+			&i.SubmittedByName,
 		); err != nil {
 			return nil, err
 		}
@@ -631,7 +759,8 @@ func (q *Queries) PendingApprovals(ctx context.Context, arg PendingApprovalsPara
 }
 
 const requests = `-- name: Requests :many
-SELECT id, user_id, kind, work_date, status, absence_type_id, reason, attachment, cut_leave, reviewed_by, reviewed_at, overtime_start, overtime_end, created_at, submitted_by FROM submissions WHERE user_id=$1 OR submitted_by=$1 OR $2::bool ORDER BY id DESC LIMIT 500
+SELECT s.id, s.user_id, s.kind, s.work_date, s.status, s.absence_type_id, s.reason, s.attachment, s.cut_leave, s.reviewed_by, s.reviewed_at, s.overtime_start, s.overtime_end, s.created_at, s.submitted_by,u.name AS user_name,b.name AS submitted_by_name FROM submissions s JOIN users u ON u.id=s.user_id JOIN users b ON b.id=s.submitted_by
+WHERE s.user_id=$1 OR s.submitted_by=$1 OR $2::bool ORDER BY s.id DESC LIMIT 500
 `
 
 type RequestsParams struct {
@@ -639,15 +768,35 @@ type RequestsParams struct {
 	AllUsers bool  `json:"all_users"`
 }
 
-func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]Submission, error) {
+type RequestsRow struct {
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"user_id"`
+	Kind            string             `json:"kind"`
+	WorkDate        pgtype.Date        `json:"work_date"`
+	Status          string             `json:"status"`
+	AbsenceTypeID   pgtype.Int8        `json:"absence_type_id"`
+	Reason          string             `json:"reason"`
+	Attachment      string             `json:"attachment"`
+	CutLeave        bool               `json:"cut_leave"`
+	ReviewedBy      pgtype.Int8        `json:"reviewed_by"`
+	ReviewedAt      pgtype.Timestamptz `json:"reviewed_at"`
+	OvertimeStart   pgtype.Timestamptz `json:"overtime_start"`
+	OvertimeEnd     pgtype.Timestamptz `json:"overtime_end"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	SubmittedBy     int64              `json:"submitted_by"`
+	UserName        string             `json:"user_name"`
+	SubmittedByName string             `json:"submitted_by_name"`
+}
+
+func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]RequestsRow, error) {
 	rows, err := q.db.Query(ctx, requests, arg.UserID, arg.AllUsers)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Submission{}
+	items := []RequestsRow{}
 	for rows.Next() {
-		var i Submission
+		var i RequestsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -664,6 +813,8 @@ func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]Submissio
 			&i.OvertimeEnd,
 			&i.CreatedAt,
 			&i.SubmittedBy,
+			&i.UserName,
+			&i.SubmittedByName,
 		); err != nil {
 			return nil, err
 		}
@@ -873,14 +1024,25 @@ func (q *Queries) SupervisorChain(ctx context.Context, id int64) ([]SupervisorCh
 }
 
 const team = `-- name: Team :many
-SELECT id,username,name,role FROM users WHERE supervisor_id=$1 AND active ORDER BY name,id
+SELECT u.id,u.username,u.name,u.role,a.check_in,a.check_out,coalesce(a.late_minutes,0)::int AS late_minutes,t.name AS absence,
+ (SELECT count(*) FROM users r WHERE r.supervisor_id=u.id AND r.active)::int AS reports
+FROM users u
+LEFT JOIN attendance a ON a.user_id=u.id AND a.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date
+LEFT JOIN submissions s ON s.user_id=u.id AND s.work_date=(now() AT TIME ZONE 'Asia/Jakarta')::date AND s.kind='absence' AND s.status='approved'
+LEFT JOIN absence_types t ON t.id=s.absence_type_id
+WHERE u.supervisor_id=$1 AND u.active ORDER BY u.name,u.id
 `
 
 type TeamRow struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
+	ID          int64              `json:"id"`
+	Username    string             `json:"username"`
+	Name        string             `json:"name"`
+	Role        string             `json:"role"`
+	CheckIn     pgtype.Timestamptz `json:"check_in"`
+	CheckOut    pgtype.Timestamptz `json:"check_out"`
+	LateMinutes int32              `json:"late_minutes"`
+	Absence     pgtype.Text        `json:"absence"`
+	Reports     int32              `json:"reports"`
 }
 
 func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow, error) {
@@ -897,6 +1059,11 @@ func (q *Queries) Team(ctx context.Context, supervisorID pgtype.Int8) ([]TeamRow
 			&i.Username,
 			&i.Name,
 			&i.Role,
+			&i.CheckIn,
+			&i.CheckOut,
+			&i.LateMinutes,
+			&i.Absence,
+			&i.Reports,
 		); err != nil {
 			return nil, err
 		}

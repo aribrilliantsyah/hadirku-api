@@ -218,7 +218,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Profile"
+                  "$ref": "#/components/schemas/Me"
                 }
               }
             }
@@ -1275,7 +1275,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Submission"
+                    "$ref": "#/components/schemas/SubmissionListItem"
                   }
                 }
               }
@@ -2118,7 +2118,7 @@
         ],
         "summary": "Anggota tim langsung",
         "operationId": "getTeam",
-        "description": "Karyawan aktif yang atasan langsungnya adalah pengguna ini. Dipakai untuk memilih user_id saat mengajukan lembur.",
+        "description": "Karyawan aktif yang atasan langsungnya adalah pengguna ini, beserta presensi dan izin hari ini. Dipakai untuk memilih user_id saat mengajukan lembur.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2128,6 +2128,37 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/TeamMember"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v2/approvals/decided": {
+      "get": {
+        "tags": [
+          "Izin dan lembur"
+        ],
+        "summary": "Pengajuan yang sudah saya putuskan",
+        "operationId": "getDecidedApprovals",
+        "description": "Tahap persetujuan yang diputuskan pengguna ini, terbaru lebih dulu, maksimum 200.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DecidedApproval"
                   }
                 }
               }
@@ -2407,6 +2438,15 @@
               "string",
               "null"
             ]
+          },
+          "late_minutes": {
+            "type": "integer"
+          },
+          "supervisor_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2415,7 +2455,9 @@
           "check_in",
           "check_out",
           "mode",
-          "absence"
+          "absence",
+          "late_minutes",
+          "supervisor_name"
         ]
       },
       "Office": {
@@ -2973,6 +3015,18 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "approver_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2982,7 +3036,9 @@
           "approver_id",
           "status",
           "decided_by",
-          "decided_at"
+          "decided_at",
+          "approver_name",
+          "decided_by_name"
         ]
       },
       "PendingApproval": {
@@ -3002,11 +3058,19 @@
                   "supervisor",
                   "hrd"
                 ]
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "submitted_by_name": {
+                "type": "string"
               }
             },
             "required": [
               "step",
-              "stage"
+              "stage",
+              "user_name",
+              "submitted_by_name"
             ]
           }
         ]
@@ -3025,13 +3089,140 @@
           },
           "role": {
             "type": "string"
+          },
+          "check_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "check_out": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "late_minutes": {
+            "type": "integer"
+          },
+          "absence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama jenis izin yang disetujui untuk hari ini."
+          },
+          "reports": {
+            "type": "integer",
+            "description": "Jumlah anggota tim aktif di bawah anggota ini."
           }
         },
         "required": [
           "id",
           "username",
           "name",
-          "role"
+          "role",
+          "check_in",
+          "check_out",
+          "late_minutes",
+          "absence",
+          "reports"
+        ]
+      },
+      "SubmissionListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Submission"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "user_name": {
+                "type": "string"
+              },
+              "submitted_by_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "user_name",
+              "submitted_by_name"
+            ]
+          }
+        ]
+      },
+      "DecidedApproval": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Submission"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "integer"
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "supervisor",
+                  "hrd"
+                ]
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "approved",
+                  "rejected"
+                ]
+              },
+              "decided_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "submitted_by_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "stage",
+              "decision",
+              "decided_at",
+              "user_name",
+              "submitted_by_name"
+            ]
+          }
+        ]
+      },
+      "Me": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Profile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "supervisor_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Nama atasan langsung."
+              }
+            },
+            "required": [
+              "supervisor_name"
+            ]
+          }
         ]
       }
     },

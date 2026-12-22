@@ -64,7 +64,26 @@ func (s service) profileInputs(c *echo.Context, r userFields) (pgtype.Date, erro
 	return date, nil
 }
 
-func (s service) me(c *echo.Context) error { return s.show(c, c.Get("user_id").(int64)) }
+// Me adds the direct supervisor's name, which the person cannot read from /users/{id}.
+func (s service) me(c *echo.Context) error {
+	id := c.Get("user_id").(int64)
+	u, err := s.q.Profile(c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+	var boss *string
+	if u.SupervisorID.Valid {
+		name, err := s.q.SupervisorName(c.Request().Context(), id)
+		if err != nil {
+			return err
+		}
+		boss = &name
+	}
+	return c.JSON(200, struct {
+		db.ProfileRow
+		SupervisorName *string `json:"supervisor_name"`
+	}{u, boss})
+}
 func (s service) profile(c *echo.Context) error {
 	id, err := paramID(c)
 	if err != nil {

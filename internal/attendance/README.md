@@ -15,8 +15,9 @@ Seluruh rute memakai Bearer token dan prefix `/api/v2`. Tanggal kerja mengikuti 
 | GET /attendance | Riwayat pribadi, 366 entri terakhir |
 | POST /submissions | kind (absence atau overtime), work_date, reason, attachment opsional. absence memerlukan absence_type_id dan selalu untuk diri sendiri. Atasan mengirim user_id anggota tim langsung untuk lembur. Satu pengajuan aktif per jenis dan tanggal. |
 | GET /submissions | 500 entri terakhir. Manager melihat seluruh pengajuan, pengguna lain melihat miliknya dan yang ia ajukan untuk tim. |
-| GET /team | Anggota tim langsung milik pengguna. |
-| GET /approvals | Pengajuan yang menunggu persetujuan pengguna. |
+| GET /team | Anggota tim langsung milik pengguna beserta presensi dan izin hari ini. |
+| GET /approvals | Pengajuan yang menunggu persetujuan pengguna, dengan nama karyawan dan pengaju. |
+| GET /approvals/decided | Tahap yang sudah diputuskan pengguna, terbaru lebih dulu. |
 | GET /submissions/:id/approvals | Tahap persetujuan beserta status dan siapa yang memutuskan. |
 | POST /submissions/:id/decision | approved atau rejected oleh penyetuju tahap yang sedang berjalan. cancelled oleh karyawan atau atasan yang mengajukan. Hanya dari pending. |
 | GET /leave-balance | Jatah cuti pribadi tahun berjalan. Cuti yang disetujui mengurangi jatah tahun tanggal cuti. |

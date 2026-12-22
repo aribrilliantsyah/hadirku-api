@@ -21,6 +21,8 @@ INSERT INTO users(username,name,role,email,password_hash,can_wfh,device_required
 SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users ORDER BY id LIMIT 100 OFFSET sqlc.arg(skip)::int;
 -- name: Profile :one
 SELECT id,username,name,email,role,can_wfh,active,device_required,user_code,phone,address,description,started_work_at,profile_picture,supervisor_id FROM users WHERE id=$1;
+-- name: SupervisorName :one
+SELECT s.name FROM users u JOIN users s ON s.id=u.supervisor_id WHERE u.id=$1;
 -- name: UpdateUser :execrows
 UPDATE users SET name=$2,email=$3,role=$4,can_wfh=$5,active=$6,device_required=$7,user_code=$8,phone=$9,address=$10,description=$11,started_work_at=$12,profile_picture=$13,supervisor_id=$14 WHERE id=$1;
 -- name: BindDevice :exec
