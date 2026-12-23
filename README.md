@@ -91,6 +91,28 @@ Jalankan `make test` untuk pengujian dan `make generate` setelah mengubah query 
 
 Pada panel, gunakan startup command `./bin/presence serve`. Untuk VPS, pasang binary ke `/usr/local/bin/presence`, simpan environment di `/etc/presence/presence.env` dengan izin `0600`, lalu gunakan [unit systemd](deploy/presence.service) dan [Caddyfile](deploy/Caddyfile). Arahkan domain ke VPS, isi `PRESENCE_DOMAIN` pada konfigurasi Caddy, lalu cek `GET /healthz`.
 
+### Server tanpa Docker
+
+Setiap tag versi (`v0.0.1`, `v0.0.2`, dan seterusnya) menerbitkan binary Linux AMD64 di [Releases](https://github.com/aribrilliantsyah/hadirku-api/releases) dan image GHCR dengan tag yang sama. Pasang atau perbarui dari server:
+
+```sh
+base=https://github.com/aribrilliantsyah/hadirku-api/releases/latest/download
+curl -fLO "$base/hadirku-linux-amd64" -fLO "$base/hadirku-linux-amd64.sha256"
+sha256sum -c hadirku-linux-amd64.sha256
+sudo install -m 0755 hadirku-linux-amd64 /usr/local/bin/presence
+/usr/local/bin/presence version
+sudo systemctl restart presence
+```
+
+`serve` menjalankan migrasi sebelum menerima request, jadi restart sudah cukup. Untuk memasang versi tertentu, ganti `latest/download` dengan `download/v0.0.1`.
+
+Membuat rilis baru: naikkan angka terakhir untuk perbaikan (`v0.0.2`), angka tengah untuk fitur baru (`v0.1.0`).
+
+```sh
+git tag v0.0.2
+git push origin v0.0.2
+```
+
 ## Binary dan image dari GitHub
 
 Workflow **Build Hadirku** berjalan saat push ke `main`, saat membuat tag `v*`, atau secara manual dari tab Actions. Dari GitHub CLI:

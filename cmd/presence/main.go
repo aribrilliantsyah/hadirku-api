@@ -28,6 +28,9 @@ import (
 	"presence/migrations"
 )
 
+// version is set at build time with -ldflags "-X main.version=v0.0.1".
+var version = "dev"
+
 type config struct {
 	WebOrigins  []string `env:"WEB_ORIGINS"`
 	DatabaseURL string   `env:"DATABASE_URL,required,notEmpty"`
@@ -37,7 +40,11 @@ type config struct {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: presence {serve|migrate|seed}")
+		return errors.New("usage: presence {serve|migrate|seed|version}")
+	}
+	if args[0] == "version" {
+		fmt.Println(version)
+		return nil
 	}
 	cfg, err := env.ParseAs[config]()
 	if err != nil {
@@ -65,7 +72,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return serve(ctx, cfg, pool)
 	default:
-		return errors.New("usage: presence {serve|migrate|seed}")
+		return errors.New("usage: presence {serve|migrate|seed|version}")
 	}
 }
 
