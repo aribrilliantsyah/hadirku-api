@@ -89,7 +89,7 @@ Jalankan `make test` untuk pengujian dan `make generate` setelah mengubah query 
 
 ## Deployment
 
-Pada panel, gunakan startup command `./bin/presence serve`. Untuk VPS, pasang binary ke `/usr/local/bin/presence`, simpan environment di `/etc/presence/presence.env` dengan izin `0600`, lalu gunakan [unit systemd](deploy/presence.service) dan [Caddyfile](deploy/Caddyfile). Arahkan domain ke VPS, isi `PRESENCE_DOMAIN` pada konfigurasi Caddy, lalu cek `GET /healthz`.
+Tanpa argumen, binary menjalankan `serve`, jadi panel cukup menjalankan berkas binary-nya. Untuk VPS, pasang binary ke `/usr/local/bin/presence`, simpan environment di `/etc/presence/presence.env` dengan izin `0600`, lalu gunakan [unit systemd](deploy/presence.service) dan [Caddyfile](deploy/Caddyfile). Arahkan domain ke VPS, isi `PRESENCE_DOMAIN` pada konfigurasi Caddy, lalu cek `GET /healthz`.
 
 ### Server tanpa Docker
 

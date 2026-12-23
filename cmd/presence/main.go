@@ -39,8 +39,11 @@ type config struct {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		args = []string{"serve"}
+	}
 	if len(args) != 1 {
-		return errors.New("usage: presence {serve|migrate|seed|version}")
+		return errors.New("usage: presence [serve|migrate|seed|version]")
 	}
 	if args[0] == "version" {
 		fmt.Println(version)
@@ -72,7 +75,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return serve(ctx, cfg, pool)
 	default:
-		return errors.New("usage: presence {serve|migrate|seed|version}")
+		return errors.New("usage: presence [serve|migrate|seed|version]")
 	}
 }
 
